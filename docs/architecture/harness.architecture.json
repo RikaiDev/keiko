@@ -1,0 +1,296 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Keiko Backend Agent Harness",
+    "output": "harness.html",
+    "quality_profile": "showcase"
+  },
+  "layout": {
+    "mode": "grid",
+    "origin": [50, 62],
+    "cols": 4,
+    "gapX": 46,
+    "gapY": 54,
+    "cellW": 205,
+    "cellH": 86
+  },
+  "components": [
+    {
+      "id": "terminal",
+      "type": "external",
+      "label": "Engineers and CI",
+      "sublabel": "Terminal · keiko CLI",
+      "row": 0,
+      "col": 0
+    },
+    {
+      "id": "agentHost",
+      "type": "external",
+      "label": "Agent Harness",
+      "sublabel": "Codex · Yuj · Claude Code",
+      "row": 1,
+      "col": 0
+    },
+    {
+      "id": "agentBridge",
+      "type": "frontend",
+      "label": "CLI / Agent Bridge",
+      "sublabel": "MCP tools · Skill · JSON",
+      "row": 1,
+      "col": 1
+    },
+    {
+      "id": "keikoCore",
+      "type": "backend",
+      "label": "Backend State Core",
+      "sublabel": "contract · hashes · receipt",
+      "tag": "Keiko domain harness",
+      "row": 1,
+      "col": 2
+    },
+    {
+      "id": "policyGate",
+      "type": "security",
+      "label": "Policy Gate",
+      "sublabel": "workspace · network · DB",
+      "tag": "fail closed",
+      "row": 1,
+      "col": 3
+    },
+    {
+      "id": "workingView",
+      "type": "frontend",
+      "label": "Working View",
+      "sublabel": "Typed · compact · traceable",
+      "row": 0,
+      "col": 2
+    },
+    {
+      "id": "detector",
+      "type": "backend",
+      "label": "Detector",
+      "sublabel": "Stall facts · fixed response",
+      "row": 0,
+      "col": 3
+    },
+    {
+      "id": "archive",
+      "type": "database",
+      "label": "Evidence Archive",
+      "sublabel": "Full transcript · raw logs",
+      "row": 2,
+      "col": 1
+    },
+    {
+      "id": "pythonAdapters",
+      "type": "backend",
+      "label": "Python Adapters",
+      "sublabel": "FastAPI · SQLAlchemy",
+      "row": 2,
+      "col": 3
+    },
+    {
+      "id": "rustRunner",
+      "type": "backend",
+      "label": "Native Runner",
+      "sublabel": "HTTP/TCP · faults",
+      "row": 3,
+      "col": 3
+    },
+    {
+      "id": "backendApp",
+      "type": "backend",
+      "label": "Test Backend",
+      "sublabel": "API · auth · business logic",
+      "row": 3,
+      "col": 2
+    },
+    {
+      "id": "testSystems",
+      "type": "database",
+      "label": "Test Systems",
+      "sublabel": "PostgreSQL · fake upstream",
+      "tag": "test-only",
+      "row": 3,
+      "col": 1
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Host coding-agent harness",
+      "wraps": ["agentHost"]
+    },
+    {
+      "kind": "region",
+      "label": "Keiko backend domain harness",
+      "wraps": [
+        "agentBridge",
+        "keikoCore",
+        "policyGate",
+        "workingView",
+        "detector",
+        "archive",
+        "pythonAdapters",
+        "rustRunner"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "Authorized test boundary",
+      "wraps": ["rustRunner", "backendApp", "testSystems"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "terminalToBridge",
+      "from": "terminal",
+      "to": "agentBridge",
+      "label": "CLI",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "hostToBridge",
+      "from": "agentHost",
+      "to": "agentBridge",
+      "label": "MCP",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "bridgeToCore",
+      "from": "agentBridge",
+      "to": "keikoCore",
+      "label": "request",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "coreToPolicy",
+      "from": "keikoCore",
+      "to": "policyGate",
+      "label": "authorize",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "coreToView",
+      "from": "keikoCore",
+      "to": "workingView",
+      "label": "render",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelDx": -34
+    },
+    {
+      "id": "viewToBridge",
+      "from": "workingView",
+      "to": "agentBridge",
+      "label": "evidence",
+      "fromSide": "left",
+      "toSide": "top"
+    },
+    {
+      "id": "coreToDetector",
+      "from": "keikoCore",
+      "to": "detector",
+      "label": "run facts",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "detectorToView",
+      "from": "detector",
+      "to": "workingView",
+      "label": "intervention",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "coreToArchive",
+      "from": "keikoCore",
+      "to": "archive",
+      "label": "receipt",
+      "fromSide": "bottom",
+      "toSide": "right"
+    },
+    {
+      "id": "policyToAdapters",
+      "from": "policyGate",
+      "to": "pythonAdapters",
+      "label": "approved",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "adaptersToApp",
+      "from": "pythonAdapters",
+      "to": "backendApp",
+      "label": "introspect",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "adaptersToRunner",
+      "from": "pythonAdapters",
+      "to": "rustRunner",
+      "label": "scenario",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [900, 448]
+    },
+    {
+      "id": "runnerToApp",
+      "from": "rustRunner",
+      "to": "backendApp",
+      "label": "HTTP/TCP proof",
+      "variant": "emphasis",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "appToSystems",
+      "from": "backendApp",
+      "to": "testSystems",
+      "label": "SQL / outbound API",
+      "fromSide": "left",
+      "toSide": "right"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "One core",
+      "items": [
+        "Engineers, CI, and coding agents use one contract",
+        "CLI and MCP return the same receipt"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Closed loop",
+      "items": [
+        "Complete evidence remains in the archive",
+        "The model sees a traceable working view",
+        "The detector responds only to recorded facts"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Safety boundary",
+      "items": [
+        "Unknown workspaces, networks, and databases are denied",
+        "Dynamic proofs run only inside isolated test systems"
+      ]
+    }
+  ]
+}
