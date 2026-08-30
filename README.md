@@ -2,7 +2,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="RikaiDev" width="96" height="96">
+    <img src="assets/logo.svg" alt="Keiko" width="96" height="96">
   </picture>
 </p>
 
