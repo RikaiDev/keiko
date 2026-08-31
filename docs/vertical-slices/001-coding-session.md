@@ -1,7 +1,12 @@
 # VS-001 — One Bounded Coding Session
 
-Status: candidate acceptance contract. Acceptance approves the first
-Python-first implementation scaffold.
+Status: in progress. VS-001A implements and verifies the deterministic harness
+kernel. A real provider adapter and smoke trace are still required.
+
+| Milestone | Status | Boundary |
+|---|---|---|
+| VS-001A | Implemented | Deterministic provider, governed loop, tools, trace, verification |
+| VS-001B | Pending | Real provider adapter and redacted smoke trace |
 
 ## Objective
 

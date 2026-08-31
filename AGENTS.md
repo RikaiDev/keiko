@@ -77,13 +77,44 @@ Keep this file short. Specifications and long explanations belong under
 Discard an architecture when its ownership model conflicts with product intent.
 Do not preserve an invalid boundary because files already exist.
 
+## Commit as practice record
+
+A learning commit answers one question. Keep the subject scannable and use the
+body to record:
+
+- `Question`: the uncertainty this step tested.
+- `Decision`: the implemented choice.
+- `Why`: the causal reason for that choice.
+- `Alternatives not taken`: only options actually considered.
+- `Evidence`: only commands and results observed before commit.
+- `Learned`: facts discovered during implementation or failure.
+- `Next`: the next unresolved question.
+
+Keep code, tests, contract changes, and generated evidence for one learning step
+in the same commit. Fold formatting and generated-file refreshes into that
+commit. Current truth remains in the source-of-truth documents; the commit body
+records how understanding changed at that point in the project.
+
 ## Implementation status
 
-Product implementation has not started. No implementation language, package
-structure, provider, or sandbox backend is approved until VS-001 is reviewed.
+VS-001A is implemented with a deterministic provider. The session loop, four
+tools, policy, QoS/QC governance, hash-chained trace, verification gate,
+acceptance suite, package build, and installed-wheel self-check are observable.
 
-When a toolchain is introduced, record its format, lint, type, test, build,
-acceptance, and smoke commands here without duplicating their configuration.
+The full VS-001 contract remains incomplete until one real provider adapter and
+redacted smoke trace exist.
+
+## Commands
+
+```bash
+uv sync --all-groups
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy src tests
+uv run pytest -q
+uv build
+uv run keiko self-check --json
+```
 
 ## Safety
 

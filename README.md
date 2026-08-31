@@ -22,9 +22,20 @@ discipline to Keiko itself through quality of service and quality control.
 ![status](https://img.shields.io/badge/status-architecture%20phase-B23A28)
 ![first slice](https://img.shields.io/badge/first%20slice-coding%20session-6B655A)
 
-> **Architecture phase.** Keiko is not installable yet. No package structure,
-> provider, or install command is approved until the first coding-session
-> contract is accepted.
+> **First executable milestone.** VS-001A implements the deterministic harness
+> kernel and acceptance loop. It does not connect to a real model provider, so
+> the full VS-001 contract is not complete.
+
+## Run the deterministic self-check
+
+```bash
+uv sync --all-groups
+uv run keiko self-check --json
+```
+
+The command creates a disposable Git fixture outside the current repository,
+completes one bounded coding task, verifies the final digest, and prints the
+compact run result and trace location.
 
 ## Two control loops
 
@@ -56,8 +67,8 @@ running session cannot relax its own governance contract.
 
 ## First vertical slice
 
-The first implementation completes one small task in a disposable fixture
-repository:
+The current deterministic implementation completes one small task in a
+disposable fixture repository:
 
 1. Record a task, policy, and initial workspace digest.
 2. Assemble bounded repository context.

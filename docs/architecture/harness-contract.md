@@ -1,6 +1,7 @@
 # Keiko Harness Contract
 
-Status: architecture definition. Product implementation has not started.
+Status: architecture definition with VS-001A implemented. Real-provider work is
+still pending.
 
 ## Purpose
 
