@@ -6,96 +6,78 @@
   </picture>
 </p>
 
-# Keiko — the backend state harness for coding agents
+# Keiko — a coding-agent harness built through deliberate practice
 
-**Keiko maps backend state, runs authorized proofs, and returns compact receipts
-tied to the exact workspace revision.**
+**Keiko runs a coding model inside a bounded repository workflow, observes each
+tool outcome, corrects the run from recorded facts, and finishes only when
+verification passes.**
 
-*Keiko means deliberate practice: repeat an action, observe the result, correct
-the form, and practice again. Applied to backend work, a change is not complete
-because an agent says so. It is complete when the required proof passes against
-that revision.*
+*Keiko means deliberate practice: act, observe, correct, and practice again.*
 
-Codex, Yuj, Claude Code, and other coding-agent harnesses already own the model,
-conversation, context, tools, approvals, and session lifecycle. Keiko does not
-replace them. It gives them a backend-specific state and evidence layer through
-CLI, MCP, and CI interfaces.
+Keiko owns the model loop, repository context, typed tools, policy, session
+state, recovery, trace, and completion gate. A governance layer applies the same
+discipline to Keiko itself through quality of service and quality control.
 
 ![license](https://img.shields.io/badge/license-MIT-1F1C17)
 ![status](https://img.shields.io/badge/status-architecture%20phase-B23A28)
-![interfaces](https://img.shields.io/badge/interfaces-CLI%20%7C%20MCP%20%7C%20CI-6B655A)
+![first slice](https://img.shields.io/badge/first%20slice-coding%20session-6B655A)
 
-> **Architecture phase.** Keiko is not installable yet. The previous Rust
-> prototype has been retired, and the first Python vertical slice has not been
-> implemented. There is currently no valid `cargo`, `pip`, or package-manager
-> install command.
+> **Architecture phase.** Keiko is not installable yet. No package structure,
+> provider, or install command is approved until the first coding-session
+> contract is accepted.
 
----
+## Two control loops
 
-## What Keiko owns
-
-| Host coding-agent harness | Keiko backend domain harness |
-|---|---|
-| Model and conversation | Backend map and proof plan |
-| Context and session lifecycle | Policy and authorized scenarios |
-| Tool dispatch and approval UI | Evidence archive and working view |
-| Repository edits | Detector, intervention, and receipt |
-
-The host decides what action to request. Keiko decides whether the request is
-authorized, records what actually happened, and reports whether the evidence
-passed, failed, remained inconclusive, or was blocked.
-
-## The proof loop
+The task harness controls coding work:
 
 ```text
-Observe
-  -> Plan proof
-  -> Authorize
-  -> Execute inside the test boundary
-  -> Record full evidence
-  -> Render a compact working view
-  -> Detect a stall or missing proof
-  -> Intervene or finish
+Task
+  -> Context
+  -> Model
+  -> Authorized tool
+  -> Observation
+  -> Recovery or verification
+  -> Terminal state
 ```
 
-Full HTTP, TCP, database, and test output stays in an evidence archive. The
-model receives a short, typed working view with a receipt reference instead of
-the same raw logs on every turn.
+The harness governance layer controls Keiko:
 
-## Planned interfaces
+```text
+QoS budgets
+  + QC contracts
+  + trace integrity
+  + regression checks
+  -> release gate
+```
 
-Every interface will call the same application service and return the same
-result schema.
-
-| Interface | Consumer | Role |
-|---|---|---|
-| `keiko` CLI | Engineers and CI | Human-readable output and automation |
-| Keiko MCP server | Coding-agent harnesses | Typed tools and compact results |
-| Receipt files | CI and reviewers | Revision-bound evidence and audit history |
-
-Keiko core will not call a language model to summarize evidence or decide
-whether a proof passed.
+QoS bounds turns, tool calls, latency, retries, context, and output. QC validates
+schemas, state transitions, traces, acceptance cases, and release artifacts. A
+running session cannot relax its own governance contract.
 
 ## First vertical slice
 
-The first implementation will prove one narrow path:
+The first implementation completes one small task in a disposable fixture
+repository:
 
-1. Read one FastAPI workspace.
-2. Find one route and its request and response schemas.
-3. Produce a compact backend map.
-4. Run one HTTP proof against localhost.
-5. Archive the full transcript.
-6. Return a receipt tied to the workspace hash.
+1. Record a task, policy, and initial workspace digest.
+2. Assemble bounded repository context.
+3. Call one configured model provider.
+4. Support `read_file`, `apply_patch`, `run_command`, and `git_diff`.
+5. Authorize every write and command before execution.
+6. Return each tool observation to the next model turn.
+7. Run one declared test command as the completion gate.
+8. Save a trace and report `completed` only for the verified final digest.
 
-Database, authorization, migrations, outbound APIs, and TCP fault injection
-remain later proof packs. They are part of the architecture, not current
-features.
+The automated suite uses a deterministic provider double. One real provider
+adapter is required before the slice is usable outside tests.
+
+See [VS-001](docs/vertical-slices/001-coding-session.md).
 
 ## Architecture
 
 - [Harness contract](docs/architecture/harness-contract.md)
 - [Interactive architecture diagram](docs/architecture/harness.html)
-- [Archify diagram source](docs/architecture/harness.architecture.json)
+- [Architecture source](docs/architecture/harness.architecture.json)
 
 ## License
 

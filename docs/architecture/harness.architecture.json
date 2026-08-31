@@ -2,294 +2,258 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Keiko Backend Agent Harness",
+    "title": "Keiko Coding-Agent Harness",
     "output": "harness.html",
-    "quality_profile": "showcase"
-  },
-  "layout": {
-    "mode": "grid",
-    "origin": [50, 62],
-    "cols": 4,
-    "gapX": 46,
-    "gapY": 54,
-    "cellW": 205,
-    "cellH": 86
+    "quality_profile": "showcase",
+    "viewBox": [1100, 500]
   },
   "components": [
     {
-      "id": "terminal",
+      "id": "user",
       "type": "external",
-      "label": "Engineers and CI",
-      "sublabel": "Terminal · keiko CLI",
-      "row": 0,
-      "col": 0
+      "label": "Engineer",
+      "sublabel": "task · correction · approval",
+      "pos": [20, 190],
+      "size": [130, 66]
     },
     {
-      "id": "agentHost",
-      "type": "external",
-      "label": "Agent Harness",
-      "sublabel": "Codex · Yuj · Claude Code",
-      "row": 1,
-      "col": 0
-    },
-    {
-      "id": "agentBridge",
+      "id": "interface",
       "type": "frontend",
-      "label": "CLI / Agent Bridge",
-      "sublabel": "MCP tools · Skill · JSON",
-      "row": 1,
-      "col": 1
+      "label": "Keiko Interface",
+      "sublabel": "CLI first · other surfaces later",
+      "pos": [200, 190],
+      "size": [160, 66]
     },
     {
-      "id": "keikoCore",
+      "id": "harnessCore",
       "type": "backend",
-      "label": "Backend State Core",
-      "sublabel": "contract · hashes · receipt",
-      "tag": "Keiko domain harness",
-      "row": 1,
-      "col": 2
+      "label": "Harness Control Loop",
+      "sublabel": "observe · decide · act · continue",
+      "tag": "Keiko owns the run",
+      "pos": [420, 190],
+      "size": [190, 72]
+    },
+    {
+      "id": "contextManager",
+      "type": "backend",
+      "label": "Context Manager",
+      "sublabel": "instructions · messages · budget",
+      "pos": [200, 30],
+      "size": [160, 66]
+    },
+    {
+      "id": "modelProvider",
+      "type": "cloud",
+      "label": "Model Provider",
+      "sublabel": "one provider in the first slice",
+      "pos": [430, 30],
+      "size": [170, 66]
+    },
+    {
+      "id": "harnessGovernance",
+      "type": "security",
+      "label": "Harness Governance",
+      "sublabel": "QoS · QC · trace integrity · release gate",
+      "tag": "Keiko governs Keiko",
+      "pos": [800, 30],
+      "size": [240, 72]
+    },
+    {
+      "id": "toolRuntime",
+      "type": "backend",
+      "label": "Tool Runtime",
+      "sublabel": "read · patch · command · diff",
+      "pos": [670, 190],
+      "size": [160, 66]
     },
     {
       "id": "policyGate",
       "type": "security",
-      "label": "Policy Gate",
-      "sublabel": "workspace · network · DB",
+      "label": "Policy & Sandbox",
+      "sublabel": "paths · commands · time budget",
       "tag": "fail closed",
-      "row": 1,
-      "col": 3
+      "pos": [900, 190],
+      "size": [160, 66]
     },
     {
-      "id": "workingView",
-      "type": "frontend",
-      "label": "Working View",
-      "sublabel": "Typed · compact · traceable",
-      "row": 0,
-      "col": 2
+      "id": "workspace",
+      "type": "external",
+      "label": "Target Repository",
+      "sublabel": "source · tests · Git state",
+      "pos": [900, 380],
+      "size": [160, 66]
     },
     {
-      "id": "detector",
+      "id": "verificationGate",
       "type": "backend",
-      "label": "Detector",
-      "sublabel": "Stall facts · fixed response",
-      "row": 0,
-      "col": 3
+      "label": "Verification Gate",
+      "sublabel": "tests · proof · completion status",
+      "pos": [670, 380],
+      "size": [160, 66]
     },
     {
-      "id": "archive",
+      "id": "sessionStore",
       "type": "database",
-      "label": "Evidence Archive",
-      "sublabel": "Full transcript · raw logs",
-      "row": 2,
-      "col": 1
+      "label": "Session & Trace Store",
+      "sublabel": "messages · tool calls · outcomes",
+      "pos": [420, 380],
+      "size": [190, 66]
     },
     {
-      "id": "pythonAdapters",
+      "id": "recoveryController",
       "type": "backend",
-      "label": "Python Adapters",
-      "sublabel": "FastAPI · SQLAlchemy",
-      "row": 2,
-      "col": 3
-    },
-    {
-      "id": "rustRunner",
-      "type": "backend",
-      "label": "Native Runner",
-      "sublabel": "HTTP/TCP · faults",
-      "row": 3,
-      "col": 3
-    },
-    {
-      "id": "backendApp",
-      "type": "backend",
-      "label": "Test Backend",
-      "sublabel": "API · auth · business logic",
-      "row": 3,
-      "col": 2
-    },
-    {
-      "id": "testSystems",
-      "type": "database",
-      "label": "Test Systems",
-      "sublabel": "PostgreSQL · fake upstream",
-      "tag": "test-only",
-      "row": 3,
-      "col": 1
+      "label": "Recovery Controller",
+      "sublabel": "stall facts · intervention",
+      "pos": [200, 380],
+      "size": [160, 66]
     }
   ],
   "boundaries": [
     {
       "kind": "region",
-      "label": "Host coding-agent harness",
-      "wraps": ["agentHost"]
-    },
-    {
-      "kind": "region",
-      "label": "Keiko backend domain harness",
+      "label": "Keiko coding-agent harness",
       "wraps": [
-        "agentBridge",
-        "keikoCore",
+        "interface",
+        "harnessCore",
+        "contextManager",
+        "harnessGovernance",
+        "toolRuntime",
         "policyGate",
-        "workingView",
-        "detector",
-        "archive",
-        "pythonAdapters",
-        "rustRunner"
-      ]
+        "verificationGate",
+        "sessionStore",
+        "recoveryController"
+      ],
+      "pad": 22
     },
     {
       "kind": "security-group",
-      "label": "Authorized test boundary",
-      "wraps": ["rustRunner", "backendApp", "testSystems"]
+      "label": "Authorized execution boundary",
+      "wraps": ["toolRuntime", "policyGate", "workspace"],
+      "pad": 18
     }
   ],
   "connections": [
     {
-      "id": "terminalToBridge",
-      "from": "terminal",
-      "to": "agentBridge",
-      "label": "CLI",
+      "id": "userTask",
+      "from": "user",
+      "to": "interface",
+      "label": "task",
+      "variant": "emphasis"
+    },
+    {
+      "id": "startSession",
+      "from": "interface",
+      "to": "harnessCore",
+      "variant": "emphasis"
+    },
+    {
+      "id": "assembleContext",
+      "from": "harnessCore",
+      "to": "contextManager",
+      "label": "assemble"
+    },
+    {
+      "id": "invokeModel",
+      "from": "contextManager",
+      "to": "modelProvider",
+      "label": "model request",
+      "variant": "emphasis"
+    },
+    {
+      "id": "modelAction",
+      "from": "modelProvider",
+      "to": "harnessCore",
+      "label": "response / tool call",
       "variant": "emphasis",
-      "fromSide": "bottom",
-      "toSide": "top"
-    },
-    {
-      "id": "hostToBridge",
-      "from": "agentHost",
-      "to": "agentBridge",
-      "label": "MCP",
-      "variant": "emphasis",
-      "fromSide": "right",
-      "toSide": "left"
-    },
-    {
-      "id": "bridgeToCore",
-      "from": "agentBridge",
-      "to": "keikoCore",
-      "label": "request",
-      "variant": "emphasis",
-      "fromSide": "right",
-      "toSide": "left"
-    },
-    {
-      "id": "coreToPolicy",
-      "from": "keikoCore",
-      "to": "policyGate",
-      "label": "authorize",
-      "variant": "security",
-      "fromSide": "right",
-      "toSide": "left"
-    },
-    {
-      "id": "coreToView",
-      "from": "keikoCore",
-      "to": "workingView",
-      "label": "render",
-      "fromSide": "top",
-      "toSide": "bottom",
-      "labelDx": -34
-    },
-    {
-      "id": "viewToBridge",
-      "from": "workingView",
-      "to": "agentBridge",
-      "label": "evidence",
-      "fromSide": "left",
-      "toSide": "top"
-    },
-    {
-      "id": "coreToDetector",
-      "from": "keikoCore",
-      "to": "detector",
-      "label": "run facts",
-      "fromSide": "top",
-      "toSide": "bottom"
-    },
-    {
-      "id": "detectorToView",
-      "from": "detector",
-      "to": "workingView",
-      "label": "intervention",
-      "variant": "dashed",
-      "fromSide": "left",
-      "toSide": "right"
-    },
-    {
-      "id": "coreToArchive",
-      "from": "keikoCore",
-      "to": "archive",
-      "label": "receipt",
-      "fromSide": "bottom",
-      "toSide": "right"
-    },
-    {
-      "id": "policyToAdapters",
-      "from": "policyGate",
-      "to": "pythonAdapters",
-      "label": "approved",
-      "variant": "security",
       "fromSide": "bottom",
       "toSide": "top",
       "labelDy": 24
     },
     {
-      "id": "adaptersToApp",
-      "from": "pythonAdapters",
-      "to": "backendApp",
-      "label": "introspect",
-      "fromSide": "bottom",
-      "toSide": "top"
+      "id": "governHarness",
+      "from": "harnessGovernance",
+      "to": "harnessCore",
+      "label": "QoS / QC contract",
+      "variant": "security"
     },
     {
-      "id": "adaptersToRunner",
-      "from": "pythonAdapters",
-      "to": "rustRunner",
-      "label": "scenario",
-      "fromSide": "bottom",
-      "toSide": "top",
-      "labelAt": [900, 448]
+      "id": "dispatchTool",
+      "from": "harnessCore",
+      "to": "toolRuntime",
+      "variant": "emphasis"
     },
     {
-      "id": "runnerToApp",
-      "from": "rustRunner",
-      "to": "backendApp",
-      "label": "HTTP/TCP proof",
-      "variant": "emphasis",
-      "fromSide": "left",
-      "toSide": "right"
+      "id": "authorizeAction",
+      "from": "toolRuntime",
+      "to": "policyGate",
+      "label": "authorize",
+      "variant": "security"
     },
     {
-      "id": "appToSystems",
-      "from": "backendApp",
-      "to": "testSystems",
-      "label": "SQL / outbound API",
-      "fromSide": "left",
-      "toSide": "right"
+      "id": "operateWorkspace",
+      "from": "policyGate",
+      "to": "workspace",
+      "label": "approved operation",
+      "variant": "security",
+      "labelDy": 24
+    },
+    {
+      "id": "recordTrace",
+      "from": "harnessCore",
+      "to": "sessionStore",
+      "label": "record turn",
+      "labelDy": 24
+    },
+    {
+      "id": "readRunFacts",
+      "from": "sessionStore",
+      "to": "recoveryController",
+      "label": "run facts",
+      "labelDy": 30
+    },
+    {
+      "id": "recoverLoop",
+      "from": "recoveryController",
+      "to": "harnessCore",
+      "label": "intervene",
+      "variant": "dashed"
+    },
+    {
+      "id": "requestVerification",
+      "from": "harnessCore",
+      "to": "verificationGate",
+      "label": "completion gate"
+    },
+    {
+      "id": "runRequiredChecks",
+      "from": "verificationGate",
+      "to": "toolRuntime",
+      "label": "required checks"
     }
   ],
   "cards": [
     {
-      "dot": "cyan",
-      "title": "One core",
+      "dot": "violet",
+      "title": "Deliberate practice",
       "items": [
-        "Engineers, CI, and coding agents use one contract",
-        "CLI and MCP return the same receipt"
+        "Every turn observes a result before choosing the next action",
+        "Recovery uses recorded facts"
       ]
     },
     {
-      "dot": "violet",
-      "title": "Closed loop",
+      "dot": "cyan",
+      "title": "Self-governed harness",
       "items": [
-        "Complete evidence remains in the archive",
-        "The model sees a traceable working view",
-        "The detector responds only to recorded facts"
+        "QoS bounds turns, latency, retries, context, and output",
+        "QC validates contracts, traces, regressions, and releases"
       ]
     },
     {
       "dot": "rose",
-      "title": "Safety boundary",
+      "title": "Evidence before completion",
       "items": [
-        "Unknown workspaces, networks, and databases are denied",
-        "Dynamic proofs run only inside isolated test systems"
+        "A completion claim passes through the verification gate",
+        "Missing evidence cannot become a successful run"
       ]
     }
   ]

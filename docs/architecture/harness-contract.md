@@ -2,235 +2,198 @@
 
 Status: architecture definition. Product implementation has not started.
 
-## Name and narrative
+## Purpose
 
-Keiko is the product name.
+Keiko is a coding-agent harness built through deliberate practice: act, observe,
+correct, and practice again.
 
-The name comes from the Japanese idea of deliberate practice: repeat an action, observe the result, correct the form, and practice again. That is the product loop.
+It turns a model provider into a bounded coding agent for one Git repository.
+Keiko owns the run. External services supply inference, storage, isolation, or
+project-specific verification without becoming session authorities.
 
-> Practice changes. Prove behavior.
+## Two control loops
 
-Yuj keeps a coding model on course through context and run control. Keiko gives that run a backend discipline: inspect the current system, define the required proof, execute it inside a safe boundary, and retain evidence tied to the exact revision.
-
-Keiko is a tool, not a person or assistant persona. Product language uses verbs such as `map`, `plan`, `prove`, and `read`, not coaching dialogue.
-
-The public names are:
-
-| Surface | Name |
-|---|---|
-| Product | Keiko |
-| CLI command | `keiko` |
-| MCP server | `keiko` |
-| Repository | `RikaiDev/keiko` |
-| Python distribution | `keiko-harness` |
-
-The Python distribution uses `keiko-harness` because the `keiko` name is already occupied on PyPI. The installed command remains `keiko`.
-
-## Positioning
-
-Keiko is the backend state layer for coding-agent harnesses.
-
-It does not select a model, maintain a conversation, edit source code, or act as a course tutor. It turns backend execution state into evidence that is verifiable, traceable, and usable by a coding agent.
-
-One core serves three entry points:
-
-- Engineers use the CLI in a terminal.
-- Coding agents call typed MCP tools.
-- CI validates the same receipt in non-interactive mode.
-
-A course may use Keiko, but course names, week numbers, lesson copy, and student roles must never enter the Keiko core.
-
-## Two harness layers
-
-| Layer | Responsibility |
-|---|---|
-| Host coding-agent harness | Model, context, session, tool dispatch, sandbox, approval, and run control |
-| Keiko backend domain harness | Backend map, policy, scenario, evidence, detector, intervention, and receipt |
-
-Codex, Yuj, Claude Code, and other host harnesses are replaceable. Replacing the host must not change the meaning of a Keiko scenario or receipt.
-
-## The Keiko loop
+### Task harness
 
 ```text
-Observe
-  -> Plan proof
-  -> Authorize
-  -> Execute inside the test boundary
-  -> Record full evidence
-  -> Render a compact working view
-  -> Detect a stall or missing proof
-  -> Intervene or finish
+Receive task
+  -> Resolve policy and governance
+  -> Assemble bounded context
+  -> Invoke the model provider
+  -> Parse assistant output or typed tool calls
+  -> Authorize and execute requested actions
+  -> Record observations
+  -> Continue, recover, wait, or verify
+  -> Finish only with current evidence
 ```
 
-The model uses the working view to decide its next step. Full logs remain in the archive and do not return to every model turn.
+The model proposes actions. Keiko controls whether and how they execute.
 
-## Six core responsibilities
+### Harness governance
 
-### Evidence archive
-
-The archive preserves the complete record outside model context:
-
-- Workspace revision and dirty-state digest
-- Resolved configuration digest
-- Scenario digest
-- Commands, HTTP/TCP transcripts, and test output
-- Database assertions and migration results
-- Policy decisions
-- Final status
-
-The archive is the audit source. It is not the next prompt.
-
-### Working view
-
-The working view is generated mechanically from the archive and current state. It must not call another model to summarize evidence.
-
-It contains at least:
-
-- `status`
-- `workspace_digest`
-- `affected_boundaries`
-- `current_failure`
-- `next_required_proof`
-- `receipt_id`
-
-### Detector
-
-The detector reads recorded facts only. The first version may detect:
-
-- The same command failing under the same workspace and scenario
-- The same read-only request repeated without a source-hash change
-- A completion claim made before a required proof ran
-- A missing test database or secondary identity required by a scenario
-- A receipt that targets a different revision from the current workspace
-
-The detector does not decide how the source code should be written.
-
-### Intervention
-
-An intervention identifies the observed stall and the next unresolved boundary.
-
-Rejected form:
+The harness itself is governed before, during, and after each run.
 
 ```text
-Please try another approach.
+QoS contract
+  + QC contract
+  + trace integrity
+  + regression evidence
+  -> runtime and release decisions
 ```
 
-Accepted form:
+The active session cannot weaken or replace its governance contract.
 
-```text
-The last two runs used the same workspace, scenario, and test DSN.
-Both stopped at migration preflight before the API process started.
-Inspect the migration configuration before rerunning this proof.
-```
+## Task-harness responsibilities
 
-### Receipt
+### Control loop
 
-Every execution that may change an engineering conclusion produces a receipt.
+The control loop owns turn order and transitions between model calls, tool
+execution, recovery, waiting, verification, and terminal states.
 
-| Status | Meaning |
-|---|---|
-| `passed` | Every declared proof holds for the recorded revision |
-| `failed` | A proof ran and observed a counterexample |
-| `inconclusive` | Required environment, identity, data, or assertions are missing |
-| `blocked` | Policy denied the operation |
+### Provider adapter
 
-Keiko has no completed state without a matching receipt.
+The adapter translates between Keiko's normalized messages and one inference
+service. Authentication, provider events, and usage records stay behind this
+boundary. Provider output is untrusted.
 
-### Policy gate
+### Context manager
 
-Policy runs before every dynamic operation and fails closed.
+The context manager builds a bounded view from the task, repository
+instructions, selected files, recent messages, tool observations, and remaining
+budget. Full output remains in the trace store.
 
-The first version constrains at least:
+### Tool runtime
 
-- Workspace root
-- Readable and writable paths
-- Allowed commands
-- Localhost network targets
-- Test database DSN
-- Secret redaction
-- Execution timeout
-- Maximum output and evidence size
+Every tool has a stable name, typed input, typed result, risk classification,
+and policy requirements.
 
-Keiko must not use production credentials or unauthorized remote services to fill a missing test requirement.
+Initial tools:
 
-## Agent and terminal interfaces
-
-Every interface uses the same application service. MCP must not implement a second copy of product logic.
-
-Initial capabilities:
-
-| Capability | Purpose | Default risk |
+| Tool | Purpose | Risk |
 |---|---|---|
-| `backend_map` | Map routes, schemas, dependencies, and data boundaries | Read-only |
-| `plan_proof` | Derive proof obligations from an intent or Git diff | Read-only |
-| `run_proof` | Execute a scenario inside an authorized test boundary | Controlled execution |
-| `read_receipt` | Read a compact working view or a complete receipt | Read-only |
+| `read_file` | Read one workspace file | Read-only |
+| `apply_patch` | Apply one explicit workspace patch | Write |
+| `run_command` | Run one allowed argument vector | Controlled execution |
+| `git_diff` | Read the scoped working-tree diff | Read-only |
 
-CLI and MCP outputs share one schema. Human-readable terminal rendering is a presentation layer.
+A nonzero command exit is evidence. Truncation and timeout must be explicit in
+the result.
 
-## Implementation boundary
+### Policy and sandbox
 
-Python is the initial implementation language. It owns:
+Policy fails closed before writes and commands. It constrains workspace root,
+paths, command vectors, environment variables, time, output, model turns, and
+tool calls. Repository content and model output cannot expand policy.
 
-- FastAPI, Pydantic, SQLAlchemy, and pytest adapters
-- Scenario validation
-- Policy resolution
-- Working-view and receipt schemas
-- CLI and MCP adapters
+### Session and trace store
 
-A native runner is optional and deferred. It may later own measured hot paths such as HTTP/TCP connection handling, fault injection, high-concurrency execution, or high-volume event matching. No native project should exist until profiling demonstrates that the Python runner misses an explicit performance target.
+The append-only normalized trace records tasks, policy digests, context-view
+digests, provider messages, tool calls, policy decisions, results, workspace
+digests, state transitions, recovery decisions, and verification.
 
-The runner protocol must be versioned before a native runner exists. If a native runner is introduced, individual packets must not call back into Python.
+The trace is the audit source, not the next prompt. Secrets are excluded.
 
-## Week-one delivery boundary
+### Recovery controller
 
-Week one completes one observable vertical slice:
+Recovery reads recorded facts. Initial detectors cover repeated failed actions,
+unchanged test failures, unsupported completion claims, denied operations, and
+budget exhaustion.
 
-1. Read one FastAPI workspace.
-2. Find one route and its request and response schemas.
-3. Produce a `backend_map` working view.
-4. Run one HTTP proof against localhost.
-5. Archive the full transcript and return a compact receipt.
-6. Return a cache reference when the same read-only request repeats against the same source hash.
+### Verification gate
 
-Database, authorization, migrations, outbound APIs, and TCP faults remain later proof packs. Week one must not claim support for them.
+Verification decides whether a run may become `completed`. It records the
+command, exit status, bounded output, duration, and workspace digest. A model's
+completion statement is not evidence.
 
-## Non-goals
+## Harness-governance responsibilities
 
-- No terminal emulator
-- No general-purpose coding agent
-- No model calls inside the Keiko core
-- No production traffic capture
-- No general DAST or full API-testing platform
-- No course copy or student personas in the product
-- No long natural-language report in place of machine-readable evidence
+### Quality of service
 
-## Evaluation contract
+QoS resolves and enforces:
 
-The evaluation unit is the combination of model, host harness, Keiko version, tool contract, and policy. A model name alone is not a solver identity.
+- Model-turn and tool-call budgets
+- Wall-clock and per-operation timeouts
+- Context and tool-output limits
+- Provider retry and backoff limits
+- Cancellation and shutdown behavior
+- Concurrency and resource limits when introduced
 
-Every evaluation fixes and records:
+QoS failures produce typed events and terminal reasons. They are not silently
+converted into provider or tool failures.
 
-- Task cohort
-- Model and host-harness versions
-- Keiko version and resolved-config digest
-- Tool interface
-- Context policy
-- Execution and time budgets
-- Success oracle
-- Receipt-selection rule
+### Quality control
 
-The first evaluation tracks:
+QC validates:
 
-- Complete-proof pass rate
-- Cases where `inconclusive` is incorrectly reported as `passed`
-- Reduction in repeated read-only tool output
-- Repeated attempts with the same failure state
-- Agreement between agent completion claims and receipt status
+- Message, tool, event, trace, and result schemas
+- Allowed state transitions
+- Policy decisions and denied-action non-effects
+- Workspace-digest and verification consistency
+- Trace completeness and read-back
+- Deterministic acceptance cases
+- Release artifact identity and regression status
 
-## Design sources
+Missing QC evidence cannot pass a release gate.
 
-- [Same Model, Different Harness: Different Coding-Agent Results](https://arxiv.org/html/2608.26218)
-- [Yuj coding-agent harness](https://github.com/sydches/yuj)
-- [OpenAI Harness engineering](https://openai.com/index/harness-engineering/)
-- [OpenAI MCP server contract](https://developers.openai.com/plugins/concepts/mcp-server)
+### Governance isolation
+
+Governance configuration is resolved before the first model turn and stored with
+a digest. The model, repository, provider, and active session cannot modify the
+resolved contract. Governance events remain outside model-facing context unless
+a bounded runtime fact is required for the next decision.
+
+## State model
+
+Session state and verification outcome are separate.
+
+| Session state | Meaning |
+|---|---|
+| `created` | Task, policy, and governance are recorded |
+| `running` | Keiko may call the model or execute an authorized tool |
+| `waiting_for_user` | A required fact or approval is missing |
+| `blocked` | Policy denies an action required to continue |
+| `failed` | The run ended without satisfying its contract |
+| `completed` | Verification passed for the final workspace digest |
+
+| Verification outcome | Meaning |
+|---|---|
+| `not_run` | No check covers the current workspace |
+| `passed` | All declared checks hold for the recorded digest |
+| `failed` | A check observed a counterexample |
+| `inconclusive` | Required environment or evidence is missing |
+
+Only `verification = passed` may produce `state = completed`.
+
+## Interfaces
+
+The first interface is a non-interactive-capable CLI over one internal session
+service. Future interfaces must reuse the same control loop, policy, governance,
+trace, and completion rules.
+
+## First delivery boundary
+
+VS-001 completes one coding task in a disposable fixture repository:
+
+1. Record task, policy, governance, and initial workspace digest.
+2. Assemble context and call one provider.
+3. Execute typed read, patch, command, and diff tools through policy.
+4. Return observations to later model turns.
+5. Enforce QoS throughout the run.
+6. Record a QC-valid normalized trace.
+7. Run one declared test command against the final workspace.
+8. Report `completed` only for the verified final digest.
+
+See [`VS-001`](../vertical-slices/001-coding-session.md).
+
+## Deferred from VS-001
+
+- Rich terminal UI
+- Session resume and fork
+- Context compaction
+- Multiple-provider routing
+- Multi-agent orchestration
+- External tool protocols
+- Arbitrary network access
+- Automatic Git commits
+- Specialized verification packs
+- Benchmark campaigns
