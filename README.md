@@ -22,9 +22,12 @@ discipline to Keiko itself through quality of service and quality control.
 ![status](https://img.shields.io/badge/status-architecture%20phase-B23A28)
 ![first slice](https://img.shields.io/badge/first%20slice-coding%20session-6B655A)
 
-> **First executable milestone.** VS-001A implements the deterministic harness
-> kernel and acceptance loop. It does not connect to a real model provider, so
-> the full VS-001 contract is not complete.
+<!-- keiko:milestone:start -->
+## Current milestone
+
+Implemented: [VS-001A](docs/vertical-slices/001-coding-session.md) — Deterministic provider, governed loop, tools, trace, verification
+Next: [VS-001B](docs/vertical-slices/001-coding-session.md) — Real provider adapter and redacted smoke trace
+<!-- keiko:milestone:end -->
 
 ## Run the deterministic self-check
 

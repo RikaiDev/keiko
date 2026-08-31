@@ -35,6 +35,8 @@ Keep this file short. Specifications and long explanations belong under
 - Distinguish candidate, accepted, implemented, and verified behavior.
 - State a rule once in its source-of-truth document and link to it elsewhere.
 - Delete obsolete premises instead of preserving them as narrative history.
+- Slice milestone tables are the status source. README exposes only the managed
+  current-milestone block; update it with the documentation status tool.
 
 ## Runtime invariants
 
@@ -111,6 +113,7 @@ uv sync --all-groups
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy src tests
+uv run python scripts/check_readme_status.py --check
 uv run pytest -q
 uv build
 uv run keiko self-check --json
