@@ -1,11 +1,13 @@
 mod agent;
 mod agy;
 mod agy_hook;
+mod codex;
 mod correction;
 mod report;
 mod review;
 mod rules;
 mod runtime;
+mod scope;
 mod session;
 mod tools;
 mod trace;
@@ -26,6 +28,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Handle native Codex context and report events.
+    CodexHook,
     /// Read one host-neutral keiko.review.v1 request from stdin.
     Review,
     /// Handle native Antigravity CLI PostInvocation and Stop events.
@@ -89,6 +93,7 @@ fn read_event<T: serde::de::DeserializeOwned>() -> Result<T> {
 }
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::CodexHook => codex::handle(read_event()?),
         Action::Review => Ok(serde_json::to_value(review::decide(read_event()?)?)?),
         Action::AgyHook => agy_hook::handle(read_event()?),
         Action::AgyReport(options) => agy::run(options),
@@ -154,7 +159,7 @@ fn run(action: Action) -> Result<Value> {
 
 fn main() -> ExitCode {
     let args = Cli::parse();
-    let native = matches!(args.command, Action::AgyHook);
+    let native = matches!(args.command, Action::AgyHook | Action::CodexHook);
     let compact = args.json
         || native
         || matches!(

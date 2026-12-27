@@ -228,6 +228,15 @@ The adapter reads the last MiB of the current conversation log and skips tool ca
 It can request a correction after text has streamed. Native hook errors can leave that text visible.
 Use the buffered command below when the first draft must stay private.
 
+## Recover working context in Codex
+
+Register `keiko codex-hook` for UserPromptSubmit, PostCompact, PostToolUse and Stop. Review each new hook in Codex.
+Stop uses the shared report screen. A flagged answer requests one correction. A remaining concern produces a warning.
+
+Optional project profiles live in `~/.local/state/keiko/scopes.json`. Each profile has a canonical workspace root, trigger phrases, a short context reminder, whole-task completion phrases, exclusions and named boundaries with matching terms.
+The first tool result after compaction restores the active reminder. Only two flags persist per project and session.
+A missing boundary triggers a request to check the evidence or narrow a completion claim. Mentioning a boundary cannot prove it passed.
+
 ## Publish a checked report with agy
 
 Build Keiko with `cargo build --locked --release`. Run `keiko agy-report` from the reviewed workspace.
