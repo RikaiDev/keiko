@@ -127,35 +127,6 @@ pub fn read(path: &Path) -> Result<Receipt> {
     Ok(r)
 }
 
-pub fn enforce(root: &Path, cases: &[Case]) -> Result<()> {
-    let dir = root.join(".keiko/rules");
-    ensure!(
-        !dir.is_symlink() && !root.join(".keiko").is_symlink(),
-        "Keep rules inside the workspace"
-    );
-    if !dir.try_exists()? {
-        return Ok(());
-    }
-    for entry in dir.read_dir()? {
-        let path = entry?.path();
-        if path.extension().is_none_or(|ext| ext != "json") {
-            continue;
-        }
-        ensure!(!path.is_symlink(), "Use a local rule file");
-        let rule: Contract = load(&path)?;
-        validate(&rule.cases)?;
-        for required in rule.cases {
-            ensure!(
-                cases.contains(&required),
-                "Restore required case {} from {}",
-                required.name,
-                path.display()
-            );
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

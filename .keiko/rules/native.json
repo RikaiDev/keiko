@@ -1,0 +1,8 @@
+{
+  "checks": [
+    {"kind":"require_file","path":"Cargo.toml"},
+    {"kind":"require_file","path":"proof/Completion.lean"},
+    {"kind":"require_file","path":".keiko/rules/health.json"},
+    {"kind":"forbid_names","names":["pyproject.toml","uv.lock"],"suffixes":[".py",".pyc"]}
+  ]
+}

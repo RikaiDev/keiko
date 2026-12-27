@@ -1,9 +1,5 @@
 #!/bin/sh
 set -eu
-if find . -name .git -prune -o -name target -prune -o \( -name '*.py' -o -name '*.pyc' -o -name pyproject.toml -o -name uv.lock \) -print | grep .; then
-    echo "Keep the native distribution free of Python sources and packaging." >&2
-    exit 1
-fi
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
@@ -16,6 +12,7 @@ cargo build --locked --release
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bin="${CARGO_TARGET_DIR:-target}/release/keiko"
+"$bin" check --require-rule native --json
 "$bin" self-check --run-dir "$work/fixture" --json
 test -s "$work/fixture/session.json"
 contract=.keiko/rules/health.json

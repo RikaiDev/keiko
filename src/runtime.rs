@@ -20,6 +20,8 @@ pub struct Options {
     trace: PathBuf,
     #[arg(long)]
     require_fix: Option<PathBuf>,
+    #[arg(long)]
+    expect_policy: Option<String>,
     #[arg(long, default_value = ".")]
     cwd: PathBuf,
     /// Use an available port by default. Refuse an existing listener.
@@ -70,7 +72,9 @@ pub fn run(o: Options) -> Result<Value> {
     }
     trace::validate(&cases)?;
     let root = o.cwd.canonicalize()?;
-    trace::enforce(&root, &cases)?;
+    let rules = crate::rules::Rules::load(&root)?;
+    let policy = rules.reviewed_digest(o.expect_policy.as_deref())?;
+    rules.enforce(&root, Some(&cases))?;
     let source = if let Some(path) = o.require_fix {
         let old = trace::read(&path)?;
         ensure!(!old.passed(), "Choose a failed trace");
@@ -123,6 +127,11 @@ pub fn run(o: Options) -> Result<Value> {
         "Server exited before verification"
     );
     drop(server);
+    ensure!(
+        crate::rules::Rules::load(&root)?.digest()? == policy,
+        "Rules changed during execution. Restore the original rules"
+    );
+    rules.enforce(&root, Some(&cases))?;
     let r = Receipt {
         cases,
         observed,
@@ -137,7 +146,7 @@ pub fn run(o: Options) -> Result<Value> {
         .map(|(c, s)| json!({"name":c.name,"expected":c.status,"actual":s,"passed":c.status==*s}))
         .collect();
     Ok(
-        json!({"state":if r.passed(){"completed"}else{"failed"},"checks":checks,"trace":o.trace,"hash":r.hash}),
+        json!({"state":if r.passed(){"completed"}else{"failed"},"policy_digest":policy,"checks":checks,"trace":o.trace,"hash":r.hash}),
     )
 }
 

@@ -4,6 +4,155 @@ use std::{fs, net::TcpListener, path::Path, process::Command};
 const BIN: &str = env!("CARGO_BIN_EXE_keiko");
 
 #[test]
+fn reviewed_files_and_policy_survive_new_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    contract(root, 200);
+    cli(root, &["check"], 2);
+    let protect = ["protect", "contract.json", "--save-rule", "expectations"];
+    cli(root, &protect, 0);
+    let first = cli(root, &["check", "--require-rule", "expectations"], 0);
+    assert_eq!(first["checks"], 1);
+    let pin = first["policy_digest"].as_str().unwrap();
+    cli(root, &["check", "--expect-policy", pin], 0);
+    contract(root, 503);
+    cli(root, &protect, 2);
+    let blocked = cli(root, &["check"], 2);
+    assert!(
+        blocked["reason"]
+            .as_str()
+            .unwrap()
+            .contains("contract.json")
+    );
+    check(root, "no-server", None, false, 2);
+    assert!(!root.join("no-server").exists());
+    contract(root, 200);
+    check(root, "fixed", None, true, 0);
+    fs::rename(
+        root.join(".keiko/rules/expectations.json"),
+        root.join(".keiko/rules/renamed.json"),
+    )
+    .unwrap();
+    cli(root, &["check", "--expect-policy", pin], 2);
+    let changed = cli(
+        root,
+        &[
+            "http-runtime",
+            "--expect-policy",
+            pin,
+            "--contract",
+            "contract.json",
+            "--trace",
+            "stale",
+            "--command",
+            BIN,
+            "demo-server",
+            "--healthy",
+        ],
+        2,
+    );
+    assert!(
+        changed["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Rules changed")
+    );
+    assert!(!root.join("stale").exists());
+    cli(root, &["check", "--require-rule", "expectations"], 2);
+}
+
+#[test]
+fn native_policy_blocks_nested_files_in_both_entrypoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    contract(root, 200);
+    for path in [".keiko/rules", "proof", "src/nested"] {
+        fs::create_dir_all(root.join(path)).unwrap();
+    }
+    fs::write(
+        root.join(".keiko/rules/native.json"),
+        include_str!("../.keiko/rules/native.json"),
+    )
+    .unwrap();
+    fs::write(
+        root.join(".keiko/rules/health.json"),
+        include_str!("../.keiko/rules/health.json"),
+    )
+    .unwrap();
+    cli(root, &["check"], 2);
+    for path in ["Cargo.toml", "proof/Completion.lean"] {
+        fs::write(root.join(path), "fixture").unwrap();
+    }
+    cli(root, &["check"], 0);
+    for path in [
+        "src/nested/legacy.py",
+        "stale.pyc",
+        "uv.lock",
+        "pyproject.toml",
+    ] {
+        fs::write(root.join(path), "").unwrap();
+        let result = cli(root, &["check"], 2);
+        assert!(result["reason"].as_str().unwrap().contains(path));
+        check(root, "blocked", None, true, 2);
+        assert!(!root.join("blocked").exists());
+        fs::remove_file(root.join(path)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn refuse_escaped_paths_and_check_after_child_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    contract(root, 200);
+    std::os::unix::fs::symlink("contract.json", root.join("alias")).unwrap();
+    for path in ["../outside", "alias", "/etc/hosts"] {
+        cli(root, &["protect", path, "--save-rule", "unsafe"], 2);
+    }
+    cli(
+        root,
+        &["protect", "contract.json", "--save-rule", "reviewed"],
+        0,
+    );
+    for (name, script, reason) in [
+        (
+            "changed",
+            "echo changed > contract.json; exec \"$1\" demo-server --healthy",
+            "reviewed contents",
+        ),
+        (
+            "deleted",
+            "mv .keiko/rules/reviewed.json saved; exec \"$1\" demo-server --healthy",
+            "Rules changed",
+        ),
+    ] {
+        contract(root, 200);
+        let result = cli(
+            root,
+            &[
+                "http-runtime",
+                "--contract",
+                "contract.json",
+                "--trace",
+                name,
+                "--command",
+                "/bin/sh",
+                "-c",
+                script,
+                "sh",
+                BIN,
+            ],
+            2,
+        );
+        assert!(
+            result["reason"].as_str().unwrap().contains(reason),
+            "{result}"
+        );
+        assert!(fs::read(root.join(name)).unwrap().is_empty());
+    }
+}
+
+#[test]
 fn milestone_links_match_their_source_tables() {
     let readme = include_str!("../README.md");
     for (label, state, file) in [

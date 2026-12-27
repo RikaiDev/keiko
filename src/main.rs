@@ -1,3 +1,4 @@
+mod rules;
 mod runtime;
 mod session;
 mod trace;
@@ -18,6 +19,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Check workspace files against the project's saved rules.
+    Check {
+        #[arg(long, default_value = ".")]
+        cwd: PathBuf,
+        #[arg(long)]
+        require_rule: Option<String>,
+        #[arg(long)]
+        expect_policy: Option<String>,
+    },
+    /// Save a reviewed file digest as a permanent workspace rule.
+    Protect {
+        path: PathBuf,
+        #[arg(long)]
+        save_rule: String,
+    },
     /// Start a loopback server and verify every case in order.
     #[command(alias = "http-check")]
     HttpRuntime(runtime::Options),
@@ -42,6 +58,21 @@ enum Action {
 
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::Check {
+            cwd,
+            require_rule,
+            expect_policy,
+        } => {
+            let root = cwd.canonicalize()?;
+            rules::Rules::load(&root)?.check(
+                &root,
+                require_rule.as_deref(),
+                expect_policy.as_deref(),
+            )
+        }
+        Action::Protect { path, save_rule } => {
+            rules::protect(&std::env::current_dir()?, path, &save_rule)
+        }
         Action::HttpRuntime(opts) => runtime::run(opts),
         Action::VerifyFix {
             before,
@@ -59,25 +90,13 @@ fn run(action: Action) -> Result<Value> {
                 "The correction must reference the original trace and repeat every case"
             );
             if let Some(name) = save_rule {
-                ensure!(
-                    !name.is_empty()
-                        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
-                    "Use letters, digits or hyphens for the rule name"
-                );
-                let dir = PathBuf::from(".keiko/rules");
-                ensure!(
-                    !dir.is_symlink() && !PathBuf::from(".keiko").is_symlink(),
-                    "Keep rules inside the workspace"
-                );
-                std::fs::create_dir_all(&dir)?;
-                let file = std::fs::File::create_new(dir.join(format!("{name}.json")))?;
                 let cases = old
                     .cases
                     .into_iter()
                     .zip(old.observed)
                     .filter_map(|(c, s)| (c.status != s).then_some(c))
                     .collect();
-                serde_json::to_writer_pretty(file, &trace::Contract { cases })?;
+                rules::save(&std::env::current_dir()?, &name, &trace::Contract { cases })?;
             }
             Ok(
                 json!({"state":"completed","cases":new.cases.len(),"source":old.hash,"verified":new.hash}),

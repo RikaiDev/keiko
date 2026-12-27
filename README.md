@@ -33,6 +33,31 @@ Run the corrected server and verify the two receipts.
 Choose fresh receipt paths for each attempt.
 See [how to save a regression rule](docs/vertical-slices/002-http-contract-runner.md).
 
+## Protect a reviewed file
+
+Run these commands in a project that has a reviewed `contract.json`.
+The first command saves the file's SHA-256 digest under `.keiko/rules/acceptance.json`.
+The second checks the workspace without starting a server.
+
+```sh
+keiko protect contract.json --save-rule acceptance
+keiko check --require-rule acceptance --json
+```
+
+Keep the returned `policy_digest` in trusted CI settings outside the agent's writable workspace.
+Pass it to `keiko check --expect-policy "$POLICY_DIGEST"` or `keiko http-runtime --expect-policy "$POLICY_DIGEST"` alongside your usual arguments.
+This catches deleted or replaced rules across sessions.
+Without that pin, Keiko uses the rules present at startup.
+
+Keiko reads JSON files in the workspace's `.keiko/rules` directory.
+Use `require_file` to require a regular file, `pin_file` to preserve its contents, or `forbid_names` to reject file names and suffixes.
+See [Keiko's own workspace rules](.keiko/rules/native.json).
+Name checks skip Git metadata and the top-level Rust build directory. They never follow directory symlinks.
+
+`check` requires at least one workspace check. It does not run HTTP cases.
+`http-runtime` applies both kinds of rules and checks the workspace again after the server stops.
+A violation exits with code 2 and identifies the rule to restore.
+
 ## Quality checks
 
 Run `make quality` with Rust, Clippy, rustfmt, Git and the Lean version in `lean-toolchain`.
