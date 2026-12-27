@@ -58,6 +58,44 @@ Name checks skip Git metadata and the top-level Rust build directory. They never
 `http-runtime` applies both kinds of rules and checks the workspace again after the server stops.
 A violation exits with code 2 and identifies the rule to restore.
 
+## Admit an agent tool call
+
+On macOS and Linux, the operator controls the current directory, policy digest and trace path.
+Give the agent access to the JSON input only.
+For example, save the following rule in `.keiko/rules/editor.json` in a project containing `Cargo.toml`.
+
+```json
+{
+  "checks": [{"kind":"require_file","path":"Cargo.toml"}],
+  "tools": [
+    {"tool":"write_file","path":"notes.txt"},
+    {"tool":"run_command","argv":["/bin/echo","check"]}
+  ]
+}
+```
+
+Review the rules, run `keiko check --json` and store the reviewed digest in `POLICY_DIGEST` outside the workspace.
+Choose a fresh operator-owned trace path for each request.
+
+```sh
+echo '{"tool":"write_file","path":"notes.txt","content":"reviewed"}' |
+  keiko tool --expect-policy "$POLICY_DIGEST" --trace "$TRACE_DIR/write.jsonl" --json
+echo '{"tool":"run_command","argv":["/bin/echo","check"]}' |
+  keiko tool --expect-policy "$POLICY_DIGEST" --trace "$TRACE_DIR/command.jsonl" --json
+```
+
+To replace a file, supply its current SHA-256 digest in `previous_sha256`.
+Keiko refuses unlisted paths, protected files, symbolic links and writes to Git or Keiko metadata.
+A command must match the entire approved argument vector. Keiko starts it directly with an empty environment.
+
+Approve only trusted commands. They inherit your operating system permissions.
+Keiko checks the workspace after execution. A failed check does not undo a command's effects.
+Keep secrets out of commands and output because traces include command output.
+
+Each call accepts up to 1 MiB of JSON. A command gets five seconds and 64 KiB of combined output.
+Exit 2 means blocked, exit 1 means the admitted action failed, and exit 0 means the tool executed.
+The enclosing task still needs final verification.
+
 ## Quality checks
 
 Run `make quality` with Rust, Clippy, rustfmt, Git and the Lean version in `lean-toolchain`.

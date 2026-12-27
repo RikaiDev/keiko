@@ -110,6 +110,7 @@ and keep a regression test that fails if the guard disappears.
 |---|---|
 | Require all cases and trusted expectations | `trace::validate`, `Rules::enforce`, `Receipt::passed` |
 | Keep reviewed files and rules unchanged | `keiko protect`, `keiko check --expect-policy` and HTTP preflight and readback |
+| Admit exact tool calls before effects | `tools::dispatch`, `Rules::allow_write`, `Rules::allow_command` and `tests/tools.rs` |
 | Bind corrections to failed evidence | `verify-fix` and `tests/acceptance.rs` |
 | Reject missing results | `proof/Completion.lean` and native coverage tests |
 | Keep native sources and release checks current | `make quality` locally and in CI |

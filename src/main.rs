@@ -1,6 +1,7 @@
 mod rules;
 mod runtime;
 mod session;
+mod tools;
 mod trace;
 
 use anyhow::{Result, ensure};
@@ -19,6 +20,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Admit one JSON tool request from standard input under a reviewed policy.
+    Tool {
+        #[arg(long)]
+        expect_policy: String,
+        #[arg(long)]
+        trace: PathBuf,
+    },
     /// Check workspace files against the project's saved rules.
     Check {
         #[arg(long, default_value = ".")]
@@ -58,6 +66,15 @@ enum Action {
 
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::Tool {
+            expect_policy,
+            trace,
+        } => tools::dispatch(
+            &std::env::current_dir()?,
+            &expect_policy,
+            &trace,
+            std::io::stdin().lock(),
+        ),
         Action::Check {
             cwd,
             require_rule,
@@ -120,7 +137,7 @@ fn main() -> ExitCode {
         );
     }
     ExitCode::from(match result["state"].as_str() {
-        Some("completed") => 0,
+        Some("completed" | "executed") => 0,
         Some("failed") => 1,
         _ => 2,
     })

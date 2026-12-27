@@ -30,6 +30,15 @@ enum Check {
 #[serde(deny_unknown_fields)]
 struct Workspace {
     checks: Vec<Check>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<Grant>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Grant {
+    WriteFile { path: PathBuf },
+    RunCommand { argv: Vec<String> },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -67,7 +76,7 @@ pub fn save(root: &Path, name: &str, rule: &impl Serialize) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn local(root: &Path, path: &Path) -> Result<PathBuf> {
+fn resolve(root: &Path, path: &Path) -> Result<PathBuf> {
     let mut file = root.to_owned();
     for part in path.components() {
         ensure!(
@@ -81,11 +90,16 @@ fn local(root: &Path, path: &Path) -> Result<PathBuf> {
             file.display()
         );
     }
+    Ok(file)
+}
+
+fn local(root: &Path, path: &Path) -> Result<PathBuf> {
+    let file = resolve(root, path)?;
     ensure!(file.is_file(), "Restore required file {}", path.display());
     Ok(file)
 }
 
-fn hash(path: &Path) -> Result<String> {
+pub(crate) fn hash(path: &Path) -> Result<String> {
     let mut digest = Sha256::new();
     io::copy(&mut File::open(path)?, &mut digest)?;
     Ok(format!("{:x}", digest.finalize()))
@@ -98,9 +112,14 @@ pub fn protect(root: &Path, path: PathBuf, name: &str) -> Result<Value> {
         name,
         &Workspace {
             checks: vec![Check::PinFile { path, sha256 }],
+            tools: vec![],
         },
     )?;
     Ok(json!({"state":"completed","rule":saved}))
+}
+
+fn forbidden(name: &str, names: &[String], suffixes: &[String]) -> bool {
+    names.iter().any(|n| n == name) || suffixes.iter().any(|s| name.ends_with(s))
 }
 
 fn scan(root: &Path, names: &[String], suffixes: &[String]) -> Result<()> {
@@ -122,7 +141,7 @@ fn scan(root: &Path, names: &[String], suffixes: &[String]) -> Result<()> {
                 continue;
             }
             ensure!(
-                !names.iter().any(|n| n == &name) && !suffixes.iter().any(|s| name.ends_with(s)),
+                !forbidden(&name, names, suffixes),
                 "Remove forbidden entry {}",
                 entry.path().display()
             );
@@ -135,6 +154,63 @@ fn scan(root: &Path, names: &[String], suffixes: &[String]) -> Result<()> {
 }
 
 impl Rules {
+    fn workspaces(&self) -> impl Iterator<Item = &Workspace> {
+        self.0.values().filter_map(|r| match r {
+            Rule::Workspace(w) => Some(w),
+            _ => None,
+        })
+    }
+
+    pub fn allow_command(&self, argv: &[String]) -> Result<()> {
+        ensure!(
+            argv.first().is_some_and(|p| Path::new(p).is_absolute())
+                && self
+                    .workspaces()
+                    .flat_map(|w| &w.tools)
+                    .any(|g| matches!(g, Grant::RunCommand { argv: allowed } if allowed == argv)),
+            "Use an approved absolute command and exact arguments"
+        );
+        Ok(())
+    }
+
+    pub fn allow_write(&self, root: &Path, path: &Path) -> Result<PathBuf> {
+        let granted = self.workspaces().flat_map(|w| &w.tools).any(|grant| {
+            matches!(grant, Grant::WriteFile { path: allowed }
+                if allowed.as_os_str() == path.as_os_str())
+        });
+        ensure!(granted, "Use an approved write path");
+        let file = resolve(root, path)?;
+        for part in path.components() {
+            let component = part.as_os_str().to_string_lossy();
+            ensure!(
+                !component.eq_ignore_ascii_case(".git")
+                    && !component.eq_ignore_ascii_case(".keiko"),
+                "Keep policy and Git metadata read-only"
+            );
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("Choose a file name")?;
+        for check in self.workspaces().flat_map(|w| &w.checks) {
+            match check {
+                Check::PinFile { path: p, .. } => {
+                    let pinned = local(root, p)?;
+                    ensure!(
+                        !file.try_exists()? || file.canonicalize()? != pinned.canonicalize()?,
+                        "Cannot change a protected file"
+                    );
+                }
+                Check::ForbidNames { names, suffixes } => ensure!(
+                    !forbidden(name, names, suffixes),
+                    "Choose a permitted file name"
+                ),
+                _ => {}
+            }
+        }
+        Ok(file)
+    }
+
     pub fn load(root: &Path) -> Result<Self> {
         let dir = directory(root)?;
         let mut rules = Self::default();

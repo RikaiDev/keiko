@@ -10,7 +10,7 @@ use std::{
 const BROKEN: &str = "fn add(a:i32,b:i32)->i32{a-b}\n";
 const TEST: &str = "mod arithmetic; #[test] fn sum(){assert_eq!(arithmetic::add(3,2),5)}";
 
-fn verify(root: &Path) -> Result<bool> {
+fn verify(root: &Path, policy: &str, phase: &str) -> Result<bool> {
     let output = Command::new("rustc")
         .current_dir(root)
         .args(["--test", "check.rs", "-o", "check"])
@@ -20,11 +20,18 @@ fn verify(root: &Path) -> Result<bool> {
         "Fixture compilation failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(Command::new(root.join("check"))
-        .current_dir(root)
-        .output()?
-        .status
-        .success())
+    let request = json!({"tool":"run_command","argv":[root.join("check")]});
+    let result = crate::tools::dispatch(
+        root,
+        policy,
+        &root.join(format!("{phase}.jsonl")),
+        request.to_string().as_bytes(),
+    )?;
+    ensure!(
+        result["exit_code"].is_number(),
+        "Fixture test did not run: {result}"
+    );
+    Ok(result["state"] == "executed")
 }
 
 fn snapshot(root: &Path) -> Result<String> {
@@ -59,15 +66,37 @@ pub fn check(dir: Option<PathBuf>) -> Result<Value> {
     };
     git(&["init", "-q"])?;
     git(&["add", "arithmetic.rs", "check.rs"])?;
+    crate::rules::save(
+        &root,
+        "fixture",
+        &json!({
+            "checks":[{"kind":"pin_file","path":"check.rs","sha256":digest(TEST.as_bytes())}],
+            "tools":[{"tool":"write_file","path":"arithmetic.rs"},{"tool":"run_command","argv":[root.join("check")]}]
+        }),
+    )?;
+    let policy = crate::rules::Rules::load(&root)?.digest()?;
     let before = snapshot(&root)?;
-    ensure!(!verify(&root)?, "Expected a failing baseline");
+    ensure!(
+        !verify(&root, &policy, "baseline")?,
+        "Expected a failing baseline"
+    );
     let current = fs::read_to_string(&source)?;
     ensure!(current == initial, "Fixture changed before correction");
-    fs::write(&source, current.replace("a-b", "a+b"))?;
+    let patch = json!({"tool":"write_file","path":"arithmetic.rs","content":current.replace("a-b","a+b"),"previous_sha256":digest(current.as_bytes())});
+    let written = crate::tools::dispatch(
+        &root,
+        &policy,
+        &root.join("write.jsonl"),
+        patch.to_string().as_bytes(),
+    )?;
+    ensure!(
+        written["state"] == "executed",
+        "Correction rejected: {written}"
+    );
     let diff = git(&["diff", "--", "arithmetic.rs"])?;
     let after = snapshot(&root)?;
     ensure!(
-        after != before && verify(&root)? && snapshot(&root)? == after,
+        after != before && verify(&root, &policy, "final")? && snapshot(&root)? == after,
         "Final verification failed or stale"
     );
     let trace = root.join("session.json");

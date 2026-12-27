@@ -32,3 +32,19 @@ theorem reject_failed_check {a s f : String} {checks : List Bool} (failed : fals
     ¬ reviewedRun a s f checks := by
   intro h
   exact Bool.false_ne_true (h.2.2.2 false failed)
+
+def admitTool (reviewed active : String) (allowed : List (List String))
+    (request : List String) (violations : List String) : Prop :=
+  reviewed = active ∧ request ∈ allowed ∧ violations = []
+
+theorem reject_unlisted_tool {r a : String} {grants : List (List String)}
+    {req violations : List String} (missing : req ∉ grants) :
+    ¬ admitTool r a grants req violations := by
+  intro h
+  exact missing h.2.1
+
+theorem deny_overrides_grant {r a : String} {grants : List (List String)}
+    {req : List String} {v : String} {vs : List String} :
+    ¬ admitTool r a grants req (v :: vs) := by
+  intro h
+  exact List.cons_ne_nil _ _ h.2.2
