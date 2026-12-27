@@ -210,28 +210,29 @@ A different workspace or trace parent starts a separate history.
 Free text cannot create rules, grant tool access or change executable code.
 The standalone `audit-report` command only reviews its input.
 
-## Review a draft with agy
+## Publish a checked report with agy
 
-Build the optional Rust adapter with `cargo build --locked --release --example agy_review`.
+Build Keiko with `cargo build --locked --release`. Run `keiko agy-report` from the reviewed workspace.
 Use a trusted guarded `agy` executable on your path. Select an available model with `agy models`.
 Review the evaluator packet for sensitive data before use.
-The adapter sends the gate summary, including identifiers and measurements, to the model.
+Keiko sends the gate summary, including identifiers and measurements, to the model.
 It keeps the draft and local screening findings out of the model prompt.
 
 ```sh
-target/release/examples/agy_review --keiko "$PWD/target/release/keiko" --model "$MODEL" -- \
+keiko agy-report --model "$MODEL" \
   --task "Review the trial" --expect-policy "$POLICY_DIGEST" --trace-dir ../trial/review-01 \
   --report-run trial --report-evidence ../trial.json --expect-evidence "$EVALUATOR_SHA256" \
   --seconds 240 --verify /usr/bin/cmp answer expected < progress.txt
 ```
 
 Use an approved verification command from your own workspace policy.
-For a new reporting conversation, add `--brief public-metrics.json` before `--` and omit stdin.
+For a new reporting conversation, add `--brief public-metrics.json` before `--verify` and omit stdin.
 This sends the brief to agy. Include only data approved for the provider.
-The adapter buffers the draft, resumes its own conversation for corrections and prints only Keiko's decision.
+Keiko buffers the draft, resumes its own conversation for corrections and prints only Keiko's decision.
 It rejects a change of conversation ID. It cannot hide text already streamed by an interactive terminal.
 It rejects tool requests and finish requests from the provider.
-Keiko checks the revised facts and returns its own exit status.
+Keiko prints one JSON result. Read `state`, `verified` and `training.gates` before publishing a success claim.
+A blocked comparison exits with code 2.
 A corrected draft can still exit with code 1 when an experiment failed.
 
 ## Quality checks

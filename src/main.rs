@@ -1,4 +1,5 @@
 mod agent;
+mod agy;
 mod correction;
 mod report;
 mod rules;
@@ -23,6 +24,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Publish one checked training result through a guarded agy conversation.
+    AgyReport(agy::ReportOptions),
     /// Screen a progress report on stdin or recompute pinned training gates.
     AuditReport(report::Audit),
     /// Accept JSON proposals over stdin and independently verify completion.
@@ -73,6 +76,7 @@ enum Action {
 
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::AgyReport(options) => agy::run(options),
         Action::AuditReport(options) => report::audit(options),
         Action::Session(options) => agent::stdio(options),
         Action::Tool {
@@ -135,7 +139,7 @@ fn run(action: Action) -> Result<Value> {
 
 fn main() -> ExitCode {
     let args = Cli::parse();
-    let compact = args.json || matches!(args.command, Action::Session(_));
+    let compact = args.json || matches!(args.command, Action::Session(_) | Action::AgyReport(_));
     let result =
         run(args.command).unwrap_or_else(|e| json!({"state":"blocked","reason":format!("{e:#}")}));
     if compact {

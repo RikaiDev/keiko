@@ -100,7 +100,7 @@ records how understanding changed at that point in the project.
 ## Native implementation and quality
 
 Build product code in Rust. Keep formal specifications in Lean.
-The Rust self-check exercises the session loop with a deterministic provider. The optional agy example handles live report revisions.
+The Rust self-check exercises the session loop with a deterministic provider. The `agy-report` command uses the same session loop for guarded report revisions.
 See [HTTP verification](docs/vertical-slices/002-http-contract-runner.md).
 
 For each recurring failure, reproduce it, encode the invariant at its owner,

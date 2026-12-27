@@ -3,7 +3,6 @@ set -eu
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-cargo test --locked --example agy_review
 if grep -En '(^|[^[:alnum:]_])(sorry|admit|axiom)([^[:alnum:]_]|$)' proof/Completion.lean; then
     echo "Complete the proof before release." >&2
     exit 1

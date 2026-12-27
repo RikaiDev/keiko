@@ -9,6 +9,80 @@ use std::{
 use tempfile::tempdir;
 const BIN: &str = env!("CARGO_BIN_EXE_keiko");
 
+#[test]
+fn agy_report_keeps_drafts_private_and_requires_a_pinned_conversation() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempdir().unwrap();
+    let pin = setup(&d);
+    let root = d.path();
+    let fake = root.join("agy");
+    let brief = root.join("brief");
+    fs::write(&brief, "approved").unwrap();
+    let marker = root.join("calls");
+    fs::write(&fake,r#"#!/bin/sh
+echo called >> "$MARKER"
+echo 'private-marker' >&2
+echo '{"event":"step_update","text":"private-marker"}'
+id=00000000-0000-0000-0000-000000000001
+if [ "$1" = "--conversation" ]; then
+    [ "$2" = "$id" ] || exit 3
+    case "$MODE" in
+        switch) id=00000000-0000-0000-0000-000000000002 ;;
+        tool) echo '{"event":"result","result":{"conversation_id":"00000000-0000-0000-0000-000000000001","response":"{\"action\":\"tool\"}"}}'; exit 0 ;;
+    esac
+    for arg do request="$arg"; done
+    summary=$(printf '%s' "$request" | /usr/bin/tail -n 1 | /usr/bin/sed 's/"/\\"/g')
+    printf '{"event":"result","result":{"conversation_id":"%s","response":"{\\"action\\":\\"revise\\",\\"summary\\":%s}"}}\n' "$id" "$summary"
+else
+    printf '{"event":"result","result":{"conversation_id":"%s","response":"private-marker"}}\n' "$id"
+fi
+"#).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    for mode in ["tamper", "switch", "tool", "failed", "passed"] {
+        let mut cmd = Command::new(BIN);
+        let dir = root.join(mode);
+        cmd.current_dir(root.join("project"))
+            .env("PATH", root)
+            .env("MODE", mode)
+            .env("MARKER", &marker)
+            .args(["agy-report", "--model", "fixture", "--brief"])
+            .arg(&brief)
+            .args(["--task", "report", "--expect-policy", &pin, "--trace-dir"])
+            .arg(&dir);
+        let mut packet = sample();
+        if mode == "passed" {
+            packet["measurements"][1]["metric"]["candidate_bp"] = json!(430);
+        }
+        evidence(&mut cmd, root, &packet);
+        if mode == "tamper" {
+            fs::write(root.join("measurements.json"), "{}").unwrap();
+        }
+        let out = cmd.args(["--verify", "/usr/bin/true"]).output().unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 1, "{mode}: {:?}", out.stderr);
+        assert!(out.stderr.is_empty());
+        assert!(!stdout.contains("private-marker"));
+        let result: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(result["verified"], mode == "passed", "{result}");
+        assert_eq!(out.status.success(), mode == "passed");
+        if mode == "tamper" {
+            assert!(!marker.exists());
+            continue;
+        }
+        assert_eq!(result["provider"]["calls"], 2, "{result}");
+        assert_eq!(
+            result["report_corrected"],
+            matches!(mode, "passed" | "failed"),
+            "{result}"
+        );
+        assert!(
+            !fs::read_to_string(dir.join("session.json"))
+                .unwrap()
+                .contains("private-marker")
+        );
+    }
+}
+
 fn sample() -> Value {
     json!({"run":"trial","required":["global","slice","noise"],"measurements":[
         {"gate":"global","baseline_cohort":"all","candidate_cohort":"all","baseline_n":100,"candidate_n":100,
