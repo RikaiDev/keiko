@@ -8,7 +8,8 @@
 
 # Keiko
 
-Keiko checks whether a server fix passes the same tests that exposed the bug.
+Keiko runs bounded agent sessions and verifies the final workspace with a command you choose.
+It also checks whether a server fix passes the same tests that exposed the bug.
 You can save the failed cases as project rules. Every later run checks those rules before starting a server.
 
 ## Try it
@@ -95,6 +96,52 @@ Keep secrets out of commands and output because traces include command output.
 Each call accepts up to 1 MiB of JSON. A command gets five seconds and 64 KiB of combined output.
 Exit 2 means blocked, exit 1 means the admitted action failed, and exit 0 means the tool executed.
 The enclosing task still needs final verification.
+
+## Run an agent session
+
+Start with `keiko self-check --json` for a four-turn example with a local deterministic provider.
+The provider requests verification, reads the broken file, corrects it and asks Keiko to verify again.
+
+To connect your own provider, start `keiko session` in the workspace.
+Keep the verifier and expected results outside the agent's write grants.
+For example, add these entries to the reviewed rule's `tools` array and update the trusted policy digest.
+
+```json
+[
+  {"tool":"read_file","path":"answer"},
+  {"tool":"write_file","path":"answer"},
+  {"tool":"run_command","argv":["/usr/bin/cmp","answer","expected"]}
+]
+```
+
+Create the files `answer` and `expected`. Choose a fresh trace directory outside the workspace.
+
+```sh
+keiko session --task "Repair the answer" --expect-policy "$POLICY_DIGEST" \
+  --trace-dir ../run-01 --max-turns 8 --max-calls 8 --seconds 60 \
+  --verify /usr/bin/cmp answer expected
+```
+
+Read one JSON line from standard output per turn.
+Send one proposal on standard input, then wait for the next observation or terminal result.
+
+```json
+{"action":"tool","request":{"tool":"read_file","path":"answer"}}
+```
+
+Use the returned `sha256` as `previous_sha256` when submitting a replacement.
+Send `{"action":"finish"}` to request verification.
+A failed comparison goes back to the provider while budget remains.
+Every verification consumes a turn and a tool call.
+
+Keiko defaults to 12 turns, 12 calls and 60 seconds.
+Each observation exposes up to 4096 bytes per text field. The per-call trace retains the full bounded result.
+Keep sensitive data out of tasks, tool inputs and outputs.
+
+Completion requires exit code zero and an unchanged workspace during verification.
+The snapshot covers file contents, names, permission modes and symlink destinations. It skips the root Git metadata directory.
+Keep build products and logs outside the workspace during verification.
+Inspect `session.json` and the numbered call logs in the trace directory to review a run.
 
 ## Quality checks
 

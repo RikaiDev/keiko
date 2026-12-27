@@ -1,3 +1,4 @@
+mod agent;
 mod rules;
 mod runtime;
 mod session;
@@ -20,6 +21,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Accept JSON proposals over stdin and independently verify completion.
+    Session(agent::Options),
     /// Admit one JSON tool request from standard input under a reviewed policy.
     Tool {
         #[arg(long)]
@@ -66,6 +69,7 @@ enum Action {
 
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::Session(options) => agent::stdio(options),
         Action::Tool {
             expect_policy,
             trace,
@@ -126,9 +130,10 @@ fn run(action: Action) -> Result<Value> {
 
 fn main() -> ExitCode {
     let args = Cli::parse();
+    let compact = args.json || matches!(args.command, Action::Session(_));
     let result =
         run(args.command).unwrap_or_else(|e| json!({"state":"blocked","reason":format!("{e:#}")}));
-    if args.json {
+    if compact {
         println!("{result}");
     } else {
         println!(

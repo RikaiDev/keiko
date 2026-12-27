@@ -48,3 +48,17 @@ theorem deny_overrides_grant {r a : String} {grants : List (List String)}
     ¬ admitTool r a grants req (v :: vs) := by
   intro h
   exact List.cons_ne_nil _ _ h.2.2
+
+def sessionComplete (verified : Bool) (tested finalState : String)
+    (turns calls turnLimit callLimit : Nat) : Prop :=
+  verified = true ∧ tested = finalState ∧ turns ≤ turnLimit ∧ calls ≤ callLimit
+
+theorem reject_stale_verification {v : Bool} {s f : String} {t c mt mc : Nat}
+    (changed : s ≠ f) : ¬ sessionComplete v s f t c mt mc := by
+  intro h
+  exact changed h.2.1
+
+theorem reject_excess_calls {v : Bool} {s f : String} {t c mt mc : Nat}
+    (over : mc < c) : ¬ sessionComplete v s f t c mt mc := by
+  intro h
+  exact Nat.not_le_of_gt over h.2.2.2

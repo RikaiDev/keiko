@@ -100,7 +100,7 @@ records how understanding changed at that point in the project.
 ## Native implementation and quality
 
 Build product code in Rust. Keep formal specifications in Lean.
-The Rust self-check covers a fixed correction. The general provider loop remains pending.
+The Rust self-check exercises the session loop with a deterministic provider. A live model adapter remains pending.
 See [HTTP verification](docs/vertical-slices/002-http-contract-runner.md).
 
 For each recurring failure, reproduce it, encode the invariant at its owner,
@@ -111,6 +111,7 @@ and keep a regression test that fails if the guard disappears.
 | Require all cases and trusted expectations | `trace::validate`, `Rules::enforce`, `Receipt::passed` |
 | Keep reviewed files and rules unchanged | `keiko protect`, `keiko check --expect-policy` and HTTP preflight and readback |
 | Admit exact tool calls before effects | `tools::dispatch`, `Rules::allow_write`, `Rules::allow_command` and `tests/tools.rs` |
+| Require fresh session verification and bounded turns | `agent::run` and `tests/agent.rs` |
 | Bind corrections to failed evidence | `verify-fix` and `tests/acceptance.rs` |
 | Reject missing results | `proof/Completion.lean` and native coverage tests |
 | Keep native sources and release checks current | `make quality` locally and in CI |

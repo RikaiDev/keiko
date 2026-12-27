@@ -14,9 +14,9 @@ trap 'rm -rf "$work"' EXIT
 bin="${CARGO_TARGET_DIR:-target}/release/keiko"
 "$bin" check --require-rule native --json
 "$bin" self-check --run-dir "$work/fixture" --json
-test -s "$work/fixture/session.json"
-for phase in baseline write final; do
-    test -s "$work/fixture/$phase.jsonl"
+test -s "$work/fixture/trace/session.json"
+for phase in 001 002 003 004; do
+    test -s "$work/fixture/trace/call-$phase.jsonl"
 done
 contract=.keiko/rules/health.json
 code=0

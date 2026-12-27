@@ -19,6 +19,9 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    ReadFile {
+        path: PathBuf,
+    },
     WriteFile {
         path: PathBuf,
         content: String,
@@ -37,6 +40,16 @@ fn record(file: &mut File, event: &Value) -> Result<()> {
 }
 
 pub fn dispatch(root: &Path, pin: &str, trace: &Path, input: impl Read) -> Result<Value> {
+    dispatch_until(root, pin, trace, input, None)
+}
+
+pub fn dispatch_until(
+    root: &Path,
+    pin: &str,
+    trace: &Path,
+    input: impl Read,
+    deadline: Option<Instant>,
+) -> Result<Value> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -56,6 +69,10 @@ pub fn dispatch(root: &Path, pin: &str, trace: &Path, input: impl Read) -> Resul
         let policy = rules.reviewed_digest(Some(pin))?;
         rules.enforce(root, None)?;
         let mut admit = |tool: &str| -> Result<()> {
+            ensure!(
+                deadline.is_none_or(|end| Instant::now() < end),
+                "Session deadline exceeded"
+            );
             record(
                 &mut file,
                 &json!({"decision":"admitted","tool":tool,"request_digest":digest(&bytes),"policy_digest":policy}),
@@ -64,6 +81,16 @@ pub fn dispatch(root: &Path, pin: &str, trace: &Path, input: impl Read) -> Resul
             Ok(())
         };
         let result = match request {
+            Request::ReadFile { path } => {
+                let target = rules.allow_read(root, &path)?;
+                admit("read_file")?;
+                let mut content = String::new();
+                File::open(target)?
+                    .take(OUTPUT_LIMIT + 1)
+                    .read_to_string(&mut content)?;
+                ensure!(content.len() as u64 <= OUTPUT_LIMIT, "Read exceeds 64 KiB");
+                json!({"state":"executed","path":path,"sha256":digest(content.as_bytes()),"content":content})
+            }
             Request::WriteFile {
                 path,
                 content,
@@ -104,7 +131,7 @@ pub fn dispatch(root: &Path, pin: &str, trace: &Path, input: impl Read) -> Resul
             Request::RunCommand { argv } => {
                 rules.allow_command(&argv)?;
                 admit("run_command")?;
-                run(root, &argv)?
+                run(root, &argv, deadline)?
             }
         };
         Rules::load(root)?.reviewed_digest(Some(pin))?;
@@ -122,7 +149,7 @@ pub fn dispatch(root: &Path, pin: &str, trace: &Path, input: impl Read) -> Resul
     Ok(result)
 }
 
-fn run(root: &Path, argv: &[String]) -> Result<Value> {
+fn run(root: &Path, argv: &[String], deadline: Option<Instant>) -> Result<Value> {
     let (mut reader, writer) = UnixStream::pair()?;
     reader.set_nonblocking(true)?;
     let mut child = Command::new(&argv[0])
@@ -138,6 +165,10 @@ fn run(root: &Path, argv: &[String]) -> Result<Value> {
     let mut output = Vec::new();
     let result = (|| -> Result<Value> {
         loop {
+            ensure!(
+                deadline.is_none_or(|end| Instant::now() < end),
+                "Session deadline exceeded"
+            );
             ensure!(started.elapsed() < TIMEOUT, "Command exceeded five seconds");
             let remaining = OUTPUT_LIMIT + 1 - output.len() as u64;
             let read = (&mut reader).take(remaining).read_to_end(&mut output);

@@ -37,6 +37,7 @@ struct Workspace {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Grant {
+    ReadFile { path: PathBuf },
     WriteFile { path: PathBuf },
     RunCommand { argv: Vec<String> },
 }
@@ -171,6 +172,14 @@ impl Rules {
             "Use an approved absolute command and exact arguments"
         );
         Ok(())
+    }
+
+    pub fn allow_read(&self, root: &Path, path: &Path) -> Result<PathBuf> {
+        let granted = self.workspaces().flat_map(|w| &w.tools).any(|g| {
+            matches!(g, Grant::ReadFile { path: allowed } if allowed.as_os_str()==path.as_os_str())
+        });
+        ensure!(granted, "Use an approved read path");
+        local(root, path)
     }
 
     pub fn allow_write(&self, root: &Path, path: &Path) -> Result<PathBuf> {
