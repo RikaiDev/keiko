@@ -210,6 +210,24 @@ A different workspace or trace parent starts a separate history.
 Free text cannot create rules, grant tool access or change executable code.
 The standalone `audit-report` command only reviews its input.
 
+## Review a draft from any agent
+
+Send one JSON object to `keiko review` on stdin. Supply the original draft as `previous` when checking a correction.
+
+```json
+{"schema":"keiko.review.v1","draft":"Minor gap. 4.00% -> 4.87% exceeded Gate 8 <= 0.50 pp."}
+```
+
+Read `action` from stdout. On `revise`, send `guidance` and `reasons` to the same conversation and check its next draft once.
+On `block`, withhold the answer. On `allow`, the screen found no reason to request another draft.
+Text alone always returns `verified: false`. Treat a nonzero exit or an invalid response as a review error.
+A host that controls publication must buffer drafts until it has a decision.
+
+For Antigravity CLI, register `keiko agy-hook` for both `PostInvocation` and `Stop` in the user hooks file.
+The adapter reads the last MiB of the current conversation log and skips tool calls and cancellations.
+It can request a correction after text has streamed. Native hook errors can leave that text visible.
+Use the buffered command below when the first draft must stay private.
+
 ## Publish a checked report with agy
 
 Build Keiko with `cargo build --locked --release`. Run `keiko agy-report` from the reviewed workspace.

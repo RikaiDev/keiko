@@ -1,7 +1,9 @@
 mod agent;
 mod agy;
+mod agy_hook;
 mod correction;
 mod report;
+mod review;
 mod rules;
 mod runtime;
 mod session;
@@ -24,6 +26,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Read one host-neutral keiko.review.v1 request from stdin.
+    Review,
+    /// Handle native Antigravity CLI PostInvocation and Stop events.
+    AgyHook,
     /// Publish one checked training result through a guarded agy conversation.
     AgyReport(agy::ReportOptions),
     /// Screen a progress report on stdin or recompute pinned training gates.
@@ -74,8 +80,17 @@ enum Action {
     },
 }
 
+fn read_event<T: serde::de::DeserializeOwned>() -> Result<T> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    std::io::stdin().take(1_048_577).read_to_end(&mut buf)?;
+    ensure!(buf.len() <= 1_048_576, "Event exceeds 1 MiB");
+    Ok(serde_json::from_slice(&buf)?)
+}
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::Review => Ok(serde_json::to_value(review::decide(read_event()?)?)?),
+        Action::AgyHook => agy_hook::handle(read_event()?),
         Action::AgyReport(options) => agy::run(options),
         Action::AuditReport(options) => report::audit(options),
         Action::Session(options) => agent::stdio(options),
@@ -139,9 +154,20 @@ fn run(action: Action) -> Result<Value> {
 
 fn main() -> ExitCode {
     let args = Cli::parse();
-    let compact = args.json || matches!(args.command, Action::Session(_) | Action::AgyReport(_));
+    let native = matches!(args.command, Action::AgyHook);
+    let compact = args.json
+        || native
+        || matches!(
+            args.command,
+            Action::Session(_) | Action::AgyReport(_) | Action::Review
+        );
     let result =
         run(args.command).unwrap_or_else(|e| json!({"state":"blocked","reason":format!("{e:#}")}));
+    if native && result["state"] == "blocked" {
+        eprintln!("Keiko could not read the native event");
+        println!("{{}}");
+        return ExitCode::from(2);
+    }
     if compact {
         println!("{result}");
     } else {
@@ -149,6 +175,9 @@ fn main() -> ExitCode {
             "{}",
             serde_json::to_string_pretty(&result).expect("JSON value")
         );
+    }
+    if native || result["schema"] == "keiko.review.v1" {
+        return ExitCode::SUCCESS;
     }
     ExitCode::from(match result["state"].as_str() {
         Some("completed" | "executed") => 0,
