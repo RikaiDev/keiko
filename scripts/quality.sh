@@ -29,3 +29,9 @@ fi
 "$bin" http-runtime --json --contract "$contract" --require-fix "$work/before.json" \
     --trace "$work/after.json" --command "$bin" demo-server --healthy
 "$bin" verify-fix --json "$work/before.json" "$work/after.json"
+code=0
+echo 'Minor gap. 4.00% -> 4.87% exceeded Gate 8 <= 0.50 pp. 3/30 to 0/27.' |
+    "$bin" audit-report --json > "$work/screen.json" || code=$?
+test "$code" = 2
+grep -q 'reported_limit_exceeded' "$work/screen.json"
+grep -q 'possible_post_selection' "$work/screen.json"

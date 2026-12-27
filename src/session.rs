@@ -47,6 +47,7 @@ pub fn check(dir: Option<PathBuf>) -> Result<Value> {
     )?;
     let policy = crate::rules::Rules::load(&root)?.digest()?;
     let opts = Options {
+        evidence: Default::default(),
         task: "Repair add and verify the correction".into(),
         expect_policy: policy,
         trace_dir: base.join("trace"),

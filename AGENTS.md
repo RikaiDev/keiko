@@ -111,6 +111,7 @@ and keep a regression test that fails if the guard disappears.
 | Require all cases and trusted expectations | `trace::validate`, `Rules::enforce`, `Receipt::passed` |
 | Keep reviewed files and rules unchanged | `keiko protect`, `keiko check --expect-policy` and HTTP preflight and readback |
 | Admit exact tool calls before effects | `tools::dispatch`, `Rules::allow_write`, `Rules::allow_command` and `tests/tools.rs` |
+| Surface training failures and block incomparable gates | `report::Evidence::evaluate`, `agent::run` and `tests/report.rs` |
 | Require fresh session verification and bounded turns | `agent::run` and `tests/agent.rs` |
 | Bind corrections to failed evidence | `verify-fix` and `tests/acceptance.rs` |
 | Reject missing results | `proof/Completion.lean` and native coverage tests |

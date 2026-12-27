@@ -1,4 +1,5 @@
 mod agent;
+mod report;
 mod rules;
 mod runtime;
 mod session;
@@ -21,6 +22,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Screen a progress report on stdin or recompute pinned training gates.
+    AuditReport(report::Audit),
     /// Accept JSON proposals over stdin and independently verify completion.
     Session(agent::Options),
     /// Admit one JSON tool request from standard input under a reviewed policy.
@@ -69,6 +72,7 @@ enum Action {
 
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::AuditReport(options) => report::audit(options),
         Action::Session(options) => agent::stdio(options),
         Action::Tool {
             expect_policy,

@@ -143,6 +143,52 @@ The snapshot covers file contents, names, permission modes and symlink destinati
 Keep build products and logs outside the workspace during verification.
 Inspect `session.json` and the numbered call logs in the trace directory to review a run.
 
+## Check training reports
+
+Run `keiko audit-report --json < progress.txt` to screen an English or Traditional Chinese update.
+Keiko flags patterns such as changed denominators, a reported threshold breach and an unsupported launch claim.
+These clues need review. The command never certifies free text or reproduces the original narrative.
+Text alone exits with code 2.
+
+For a gate decision, use an evaluator packet from a trusted source.
+Review the run ID, required gates, measurement protocol and thresholds before pinning the packet.
+Keep the packet and its SHA-256 digest outside the agent's write grants.
+A matching digest checks file integrity. The evaluator must establish the underlying measurements.
+
+```json
+{
+  "run": "trial",
+  "required": ["slice", "noise"],
+  "measurements": [
+    {
+      "gate": "slice",
+      "baseline_cohort": "panel-v1", "candidate_cohort": "panel-v1",
+      "baseline_n": 21, "candidate_n": 21,
+      "metric": {"kind": "regression", "baseline_bp": 400, "candidate_bp": 487, "limit_bp": 50}
+    }
+  ]
+}
+```
+
+```sh
+keiko audit-report --report-run trial --report-evidence ../trial.json \
+  --expect-evidence "$EVALUATOR_SHA256" --json </dev/null
+```
+
+The example fails the slice gate by 37 basis points and lists the missing noise gate.
+One basis point equals 0.01 percentage points.
+Use `regression` for a lower-is-better rate.
+For a maximum error rate, use `{"kind":"error_rate","errors":1,"limit_bp":334}` with the original sample count.
+Use a cohort identifier that binds the sample IDs, labels and scoring protocol.
+
+Keiko lists failures first. A failed gate exits with code 1.
+Missing measurements, changed cohorts or different sample counts block approval.
+Only a complete set of comparable passing measurements exits with code 0 when no prose is supplied.
+
+Pass the same three evidence options to `session` before `--verify` to require the gates even if the provider omits bad news.
+A provider can send `{"action":"report","text":"..."}` to end the session with a review.
+A finish request still needs both the operator's verifier and all required gates to pass.
+
 ## Quality checks
 
 Run `make quality` with Rust, Clippy, rustfmt, Git and the Lean version in `lean-toolchain`.

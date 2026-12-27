@@ -18,6 +18,8 @@ use std::{
 
 #[derive(Args, Serialize)]
 pub struct Options {
+    #[command(flatten)]
+    pub evidence: crate::report::Evidence,
     #[arg(long)]
     pub task: String,
     #[arg(long)]
@@ -39,6 +41,7 @@ pub struct Options {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Proposal {
     Tool { request: Value },
+    Report { text: String },
     Finish {},
 }
 
@@ -157,6 +160,7 @@ pub fn run(
         policy.reviewed_digest(Some(&opts.expect_policy))?;
         policy.enforce(root, None)?;
         policy.allow_command(&opts.verify)?;
+        let training = opts.evidence.evaluate()?;
         initial = Some(snapshot(root)?);
         let mut observation = Value::Null;
         while turns < opts.max_turns {
@@ -169,6 +173,12 @@ pub fn run(
             let proposal = propose(&context, remaining)?;
             ensure!(Instant::now() < end, "Session deadline exceeded");
             let (request, verification) = match proposal {
+                Proposal::Report { text } => {
+                    ensure!(!text.trim().is_empty(), "Provide a report to review");
+                    let assessment = opts.evidence.evaluate()?;
+                    ensure!(assessment == training, "Training evidence changed");
+                    return crate::report::review(&text, assessment);
+                }
                 Proposal::Tool { request } => (request, None),
                 Proposal::Finish {} => {
                     let before = snapshot(root)?;
@@ -207,12 +217,28 @@ pub fn run(
                     "Workspace changed during verification"
                 );
                 if result["state"] == "executed" && result["exit_code"] == 0 {
+                    if let Some(ref expected) = training {
+                        ensure!(
+                            opts.evidence.evaluate()?.as_ref() == Some(expected),
+                            "Training evidence changed"
+                        );
+                        if expected["state"] != "completed" {
+                            return Ok(
+                                json!({"state":expected["state"],"reason":"Training gates did not all pass","training":expected}),
+                            );
+                        }
+                    }
                     for (file, expected) in &evidence {
                         ensure!(rules::hash(file)? == *expected, "Tool trace changed");
                     }
                     ensure!(snapshot(root)? == before, "Verification is stale");
                     ensure!(Instant::now() < end, "Session deadline exceeded");
-                    return Ok(json!({"state":"completed","verified":true,"final_digest":before}));
+                    let mut completed =
+                        json!({"state":"completed","verified":true,"final_digest":before});
+                    if let Some(ref assessment) = training {
+                        completed["training"] = assessment.clone();
+                    }
+                    return Ok(completed);
                 }
             }
             observation = json!({"action":action,"result":project(result)});

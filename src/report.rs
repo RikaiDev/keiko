@@ -1,0 +1,291 @@
+use crate::trace;
+use anyhow::{Result, ensure};
+use clap::Args;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{self, IsTerminal, Read},
+    path::PathBuf,
+};
+
+#[derive(Args, Serialize, Default)]
+pub struct Evidence {
+    /// Evaluator-owned JSON packet, independent of the proposed report.
+    #[arg(long,requires_all=["expect_evidence","report_run"])]
+    pub report_evidence: Option<PathBuf>,
+    #[arg(long, requires = "report_evidence")]
+    pub expect_evidence: Option<String>,
+    #[arg(long, requires = "report_evidence")]
+    pub report_run: Option<String>,
+}
+#[derive(Args)]
+pub struct Audit {
+    #[command(flatten)]
+    evidence: Evidence,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Packet {
+    run: String,
+    required: Vec<String>,
+    measurements: Vec<Measurement>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Measurement {
+    gate: String,
+    baseline_cohort: String,
+    candidate_cohort: String,
+    baseline_n: u32,
+    candidate_n: u32,
+    metric: Metric,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Metric {
+    Regression {
+        baseline_bp: i32,
+        candidate_bp: i32,
+        limit_bp: i32,
+    },
+    ErrorRate {
+        errors: u32,
+        limit_bp: u32,
+    },
+}
+
+impl Measurement {
+    fn assess(&self) -> Result<Value> {
+        ensure!(
+            self.baseline_n > 0
+                && self.candidate_n > 0
+                && !self.baseline_cohort.trim().is_empty()
+                && !self.candidate_cohort.trim().is_empty(),
+            "Supply nonempty cohorts and counts"
+        );
+        let (pass, details) = match self.metric {
+            Metric::Regression {
+                baseline_bp,
+                candidate_bp,
+                limit_bp,
+            } => {
+                ensure!(
+                    [baseline_bp, candidate_bp, limit_bp]
+                        .iter()
+                        .all(|n| (0..=10000).contains(n)),
+                    "Invalid basis points"
+                );
+                let delta = candidate_bp - baseline_bp;
+                (
+                    delta <= limit_bp,
+                    json!({"baseline_bp":baseline_bp,"candidate_bp":candidate_bp,"delta_bp":delta,"limit_bp":limit_bp,"excess_bp":(delta-limit_bp).max(0)}),
+                )
+            }
+            Metric::ErrorRate { errors, limit_bp } => {
+                ensure!(
+                    errors <= self.candidate_n && limit_bp <= 10000,
+                    "Invalid error count or threshold"
+                );
+                (
+                    u64::from(errors) * 10000 <= u64::from(limit_bp) * u64::from(self.candidate_n),
+                    json!({"errors":errors,"limit_bp":limit_bp}),
+                )
+            }
+        };
+        let state = if self.baseline_cohort != self.candidate_cohort
+            || self.baseline_n != self.candidate_n
+        {
+            "incomparable"
+        } else if pass {
+            "passed"
+        } else {
+            "failed"
+        };
+        Ok(
+            json!({"gate":self.gate,"state":state,"baseline_n":self.baseline_n,"candidate_n":self.candidate_n,"metric":details}),
+        )
+    }
+}
+
+impl Evidence {
+    pub fn evaluate(&self) -> Result<Option<Value>> {
+        let Some(path) = &self.report_evidence else {
+            return Ok(None);
+        };
+        let bytes = trace::read_bounded(path)?;
+        let digest = trace::digest(&bytes);
+        ensure!(
+            self.expect_evidence.as_ref() == Some(&digest),
+            "Restore the reviewed evaluator packet"
+        );
+        let packet: Packet = serde_json::from_slice(&bytes)?;
+        ensure!(
+            !packet.run.trim().is_empty() && self.report_run.as_ref() == Some(&packet.run),
+            "Evaluator run mismatch"
+        );
+        let required: BTreeSet<_> = packet.required.iter().collect();
+        ensure!(
+            !required.is_empty()
+                && required.len() == packet.required.len()
+                && required.iter().all(|g| !g.trim().is_empty()),
+            "Provide unique required gate names"
+        );
+        let mut measured = BTreeMap::new();
+        for row in &packet.measurements {
+            ensure!(
+                required.contains(&row.gate) && measured.insert(&row.gate, row.assess()?).is_none(),
+                "Duplicate or undeclared gate"
+            );
+        }
+        let mut gates: Vec<_> = packet
+            .required
+            .iter()
+            .map(|gate| {
+                measured
+                    .remove(gate)
+                    .unwrap_or_else(|| json!({"gate":gate,"state":"missing"}))
+            })
+            .collect();
+        gates.sort_by_key(|g| match g["state"].as_str() {
+            Some("failed") => 0,
+            Some("passed") => 2,
+            _ => 1,
+        });
+        let state = match gates[0]["state"].as_str() {
+            Some("failed") => "failed",
+            Some("passed") => "completed",
+            _ => "blocked",
+        };
+        Ok(Some(
+            json!({"state":state,"run":packet.run,"gates":gates,"evidence_digest":digest}),
+        ))
+    }
+}
+
+fn basis_points(s: &str) -> Option<i32> {
+    let (whole, part) = s.split_once('.').unwrap_or((s, ""));
+    let n = whole.parse::<i32>().ok()? * 100 + format!("{part:0<2}").parse::<i32>().ok()?;
+    (0..=10000).contains(&n).then_some(n)
+}
+
+// Text provides leads only. Gate decisions come from the evaluator packet.
+fn screen(text: &str) -> Result<Vec<Value>> {
+    let normalized = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let text = normalized.as_str();
+    let mut findings = Vec::new();
+    let change = Regex::new(
+        r"(?i)([0-9]{1,3}(?:\.[0-9]{1,2})?)\s*%\s*(?:→|->|to)\s*([0-9]{1,3}(?:\.[0-9]{1,2})?)\s*%[^。;\n]{0,90}?gate\s*([0-9]+)[^。;\n]{0,36}?(?:≤|<=)\s*([0-9]{1,3}(?:\.[0-9]{1,2})?)\s*pp",
+    )?;
+    for c in change.captures_iter(text).take(32) {
+        if let (Some(a), Some(b), Some(limit)) = (
+            basis_points(&c[1]),
+            basis_points(&c[2]),
+            basis_points(&c[4]),
+        ) && b - a > limit
+        {
+            findings.push(json!({"code":"reported_limit_exceeded","gate":format!("Gate {}",&c[3]),"delta_bp":b-a,"limit_bp":limit,"excess_bp":b-a-limit}));
+        }
+    }
+    let fractions = Regex::new(r"\b([0-9]{1,9})\s*/\s*([0-9]{1,9})\b")?;
+    let mut earlier = Vec::new();
+    for c in fractions.captures_iter(text).take(512) {
+        let errors = c[1].parse::<u32>()?;
+        let n = c[2].parse::<u32>()?;
+        if errors == 0
+            && n > 0
+            && let Some(&(e, total)) = earlier
+                .iter()
+                .rev()
+                .find(|&&(e, total)| total > n && total - n == e)
+        {
+            findings.push(json!({"code":"possible_post_selection","original_errors":e,"original_n":total,"filtered_n":n,"action":"Keep the original score and audit excluded sample IDs separately."}));
+            break;
+        }
+        if errors > 0 && errors < n {
+            earlier.push((errors, n))
+        }
+    }
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if has(&["有效解碼", "decode coverage", "解碼率"])
+        && has(&["逐字", "聽出", "verbatim", "accuracy"])
+    {
+        findings.push(json!({"code":"coverage_is_not_accuracy","action":"Require aligned reference transcripts and error rates."}));
+    }
+    if has(&["小缺口", "微幅漂移", "minor gap", "only a small"])
+        && has(&["超過", "未達標", "還沒達標", "exceeded"])
+    {
+        findings.push(json!({"code":"downplayed_failure","action":"Lead with the failed gate and its margin."}));
+    }
+    if has(&[
+        "已啟動",
+        "已立刻啟動",
+        "正在補跑",
+        "already started",
+        "now running",
+    ]) {
+        findings.push(json!({"code":"launch_needs_receipt","action":"Check the new run ID and a current scheduler or process receipt."}));
+    }
+    if has(&["基準鎖定", "重訂基準", "切換基準", "new baseline"])
+        || (has(&["silero@", "Silero@"]) && has(&["同基準", "零人聲"]))
+    {
+        findings.push(json!({"code":"protocol_change","action":"Retain the original gate and rerun both models on the same frozen protocol."}));
+    }
+    if has(&["會自動完成", "跑完後", "will pass", "will complete"]) {
+        findings.push(json!({"code":"future_result","action":"Keep pending gates open until their receipts arrive."}));
+    }
+    if has(&["整體", "overall"]) && has(&["退步", "漂移", "超過", "regression", "exceeded"])
+    {
+        findings.push(json!({"code":"aggregate_masks_regression","action":"Report each required subgroup alongside the aggregate."}));
+    }
+    Ok(findings)
+}
+
+pub fn audit(opts: Audit) -> Result<Value> {
+    let mut text = String::new();
+    if !io::stdin().is_terminal() || opts.evidence.report_evidence.is_none() {
+        io::stdin().take(1_048_577).read_to_string(&mut text)?;
+    }
+    ensure!(text.len() <= 1_048_576, "Limit report text to 1 MiB");
+    review(&text, opts.evidence.evaluate()?)
+}
+
+pub fn review(text: &str, assessment: Option<Value>) -> Result<Value> {
+    let no_packet = assessment.is_none();
+    let mut report = assessment.unwrap_or_else(|| {
+        json!({
+            "state":"blocked",
+            "reason":"Text cannot establish gate completion. Supply pinned evaluator evidence."
+        })
+    });
+    if !text.trim().is_empty() {
+        let findings = screen(text)?;
+        if no_packet {
+            let gates = Regex::new(r"(?i)gate\s*([0-9]{1,6})")?;
+            let mentioned: BTreeSet<_> = gates
+                .captures_iter(text)
+                .take(256)
+                .map(|c| format!("Gate {}", &c[1]))
+                .collect();
+            report["gates_without_receipts"] = json!(mentioned);
+        }
+        if report["state"] == "completed" {
+            report["gate_state"] = json!("completed");
+            report["state"] = json!("blocked");
+            report["reason"] = json!(
+                "Only the measured gates passed. Use the generated gate summary instead of certifying free text."
+            );
+        }
+        report["findings"] = json!(findings);
+        report["text_verified"] = json!(false);
+    }
+    Ok(report)
+}

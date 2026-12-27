@@ -24,6 +24,10 @@ pub struct Contract {
 }
 
 pub fn load<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    Ok(serde_json::from_slice(&read_bounded(path)?)?)
+}
+
+pub fn read_bounded(path: &Path) -> Result<Vec<u8>> {
     ensure!(
         path.is_file(),
         "Choose a regular file at {}",
@@ -35,7 +39,7 @@ pub fn load<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
         .take(1_048_577)
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 1_048_576, "Input exceeds 1 MiB");
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(bytes)
 }
 
 pub fn validate(cases: &[Case]) -> Result<()> {

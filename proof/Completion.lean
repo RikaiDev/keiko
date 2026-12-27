@@ -62,3 +62,22 @@ theorem reject_excess_calls {v : Bool} {s f : String} {t c mt mc : Nat}
     (over : mc < c) : ¬ sessionComplete v s f t c mt mc := by
   intro h
   exact Nat.not_le_of_gt over h.2.2.2
+
+inductive GateResult where
+  | passed | failed | missing | incomparable
+
+def releaseReady (gates : List GateResult) : Prop :=
+  gates ≠ [] ∧ ∀ g ∈ gates, g = GateResult.passed
+
+theorem unresolved_gate_blocks_release {gates : List GateResult} {g : GateResult}
+    (required : g ∈ gates) (unresolved : g ≠ GateResult.passed) :
+    ¬ releaseReady gates := by
+  intro h
+  exact unresolved (h.2 g required)
+
+theorem aggregate_cannot_erase_failure (others : List GateResult) :
+    ¬ releaseReady (GateResult.passed :: GateResult.failed :: others) := by
+  apply unresolved_gate_blocks_release (g := GateResult.failed)
+  · simp
+  · intro h
+    contradiction
