@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
     path::Path,
     process::{Command, Stdio},
 };
@@ -139,9 +139,7 @@ fn text_is_screened_without_repeating_private_content() {
     assert_eq!(result["gates_without_receipts"], json!(["Gate 8"]));
 }
 
-#[test]
-fn a_green_command_or_silent_omission_cannot_override_training_gates() {
-    let d = tempdir().unwrap();
+fn setup(d: &tempfile::TempDir) -> String {
     let root = d.path().join("project");
     fs::create_dir_all(root.join(".keiko/rules")).unwrap();
     fs::write(root.join("file"), "ok").unwrap();
@@ -152,6 +150,14 @@ fn a_green_command_or_silent_omission_cannot_override_training_gates() {
         .output()
         .unwrap();
     let policy = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+    policy["policy_digest"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_green_command_or_silent_omission_cannot_override_training_gates() {
+    let d = tempdir().unwrap();
+    let root = d.path().join("project");
+    let policy = setup(&d);
     for (i, action) in [
         json!({"action":"finish"}),
         json!({"action":"report","text":"Only excellent progress"}),
@@ -165,7 +171,7 @@ fn a_green_command_or_silent_omission_cannot_override_training_gates() {
             "--task",
             "Evaluate trial",
             "--expect-policy",
-            policy["policy_digest"].as_str().unwrap(),
+            &policy,
             "--trace-dir",
             &format!("../trace{i}"),
         ]);
@@ -180,4 +186,121 @@ fn a_green_command_or_silent_omission_cannot_override_training_gates() {
                 .contains("Only excellent")
         );
     }
+}
+
+fn session(root: &Path, policy: &str, run: &str, data: Option<&Value>) -> Command {
+    let mut cmd = Command::new(BIN);
+    cmd.current_dir(root.join("project")).args([
+        "session",
+        "--task",
+        "Review results",
+        "--expect-policy",
+        policy,
+        "--trace-dir",
+        &format!("../{run}"),
+    ]);
+    if let Some(data) = data {
+        evidence(&mut cmd, root, data);
+    }
+    cmd.args(["--verify", "/usr/bin/true"]);
+    cmd
+}
+
+#[test]
+fn correction_requires_actual_evidence_and_never_upgrades_the_experiment() {
+    let d = tempdir().unwrap();
+    let pin = setup(&d);
+    let mut child = session(d.path(), &pin, "repair", Some(&sample()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut next = || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
+    assert_eq!(next()["turn"], 1);
+    writeln!(
+        writer,
+        "{}",
+        json!({"action":"report","text":"confidential-marker excellent results"})
+    )
+    .unwrap();
+    let guidance = next();
+    assert_eq!(guidance["observation"]["action"], "revise");
+    let summary = &guidance["observation"]["summary"];
+    assert_eq!(summary["gates"][0]["metric"]["excess_bp"], 37);
+    let mut edited = summary.clone();
+    edited["gates"][0]["metric"]["excess_bp"] = json!(0);
+    writeln!(writer, "{}", json!({"action":"revise","summary":edited})).unwrap();
+    assert_eq!(next()["observation"]["summary"], *summary);
+    writeln!(writer, "{}", json!({"action":"revise","summary":summary})).unwrap();
+    let result = next();
+    assert_eq!(result["report_corrected"], true);
+    assert_eq!(result["verified"], false);
+    assert_eq!(result["state"], "failed");
+    assert_eq!(result["calls"], 0);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    assert!(
+        !fs::read_to_string(d.path().join("repair/session.json"))
+            .unwrap()
+            .contains("confidential-marker")
+    );
+}
+
+#[test]
+fn remembered_gate_survives_omission_weaker_threshold_and_relabeling() {
+    let d = tempdir().unwrap();
+    let pin = setup(&d);
+    let finish = r#"{"action":"finish"}"#;
+    let run = |name: &str, data: Option<&Value>, exit| {
+        execute(session(d.path(), &pin, name, data), finish, exit)
+    };
+    run("first", Some(&sample()), 1);
+    run("omitted-packet", None, 2);
+    let mut data = sample();
+    data["measurements"].as_array_mut().unwrap().remove(1);
+    data["required"] = json!(["global", "noise"]);
+    assert_eq!(
+        run("omit", Some(&data), 2)["training"]["gates"][0]["state"],
+        "missing"
+    );
+    let mut data = sample();
+    data["measurements"][1]["metric"]["limit_bp"] = json!(100);
+    assert_eq!(
+        run("relax", Some(&data), 2)["training"]["gates"][0]["state"],
+        "incomparable"
+    );
+    data["measurements"][1]["metric"]["limit_bp"] = json!(50);
+    data["measurements"][1]["metric"]["candidate_bp"] = json!(425);
+    for field in ["baseline_cohort", "candidate_cohort"] {
+        data["measurements"][1][field] = json!("filtered");
+    }
+    run("different", Some(&data), 2);
+    for field in ["baseline_cohort", "candidate_cohort"] {
+        data["measurements"][1][field] = json!("fixed");
+    }
+    assert_eq!(run("fixed", Some(&data), 0)["verified"], true);
+}
+
+#[test]
+fn untrusted_text_cannot_create_rules_or_skip_correction() {
+    let d = tempdir().unwrap();
+    let pin = setup(&d);
+    let input = [
+        json!({"action":"report","text":"Minor gap 4.00% -> 8.00% exceeded Gate 1 <= 0.50 pp"}),
+        json!({"action":"tool","request":{"tool":"run_command","argv":["/usr/bin/true"]}}),
+        json!({"action":"finish"}),
+    ]
+    .map(|v| v.to_string())
+    .join("\n");
+    let result = execute(session(d.path(), &pin, "denied", None), &input, 2);
+    assert_eq!(result["calls"], 0);
+    assert_eq!(result["turns"], 3);
+    assert_eq!(result["report_corrected"], false);
+    let fresh = execute(
+        session(d.path(), &pin, "fresh", None),
+        r#"{"action":"finish"}"#,
+        0,
+    );
+    assert_eq!(fresh["verified"], true);
 }

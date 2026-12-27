@@ -81,3 +81,14 @@ theorem aggregate_cannot_erase_failure (others : List GateResult) :
   · simp
   · intro h
     contradiction
+
+def enforceLearned (existing learned : Prop) : Prop := existing ∧ learned
+
+theorem learned_rules_only_restrict {existing learned : Prop}
+    (allowed : enforceLearned existing learned) : existing := allowed.1
+
+theorem correcting_prose_cannot_clear_a_gate {gates : List GateResult}
+    (failed : GateResult.failed ∈ gates) (corrected : Prop) :
+    ¬ enforceLearned (releaseReady gates) corrected := by
+  intro allowed
+  exact unresolved_gate_blocks_release failed (by intro h; contradiction) allowed.1

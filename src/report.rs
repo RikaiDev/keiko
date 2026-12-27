@@ -107,7 +107,7 @@ impl Measurement {
             "failed"
         };
         Ok(
-            json!({"gate":self.gate,"state":state,"baseline_n":self.baseline_n,"candidate_n":self.candidate_n,"metric":details}),
+            json!({"gate":self.gate,"state":state,"baseline_cohort":self.baseline_cohort,"candidate_cohort":self.candidate_cohort,"baseline_n":self.baseline_n,"candidate_n":self.candidate_n,"metric":details}),
         )
     }
 }
@@ -151,19 +151,23 @@ impl Evidence {
                     .unwrap_or_else(|| json!({"gate":gate,"state":"missing"}))
             })
             .collect();
-        gates.sort_by_key(|g| match g["state"].as_str() {
-            Some("failed") => 0,
-            Some("passed") => 2,
-            _ => 1,
-        });
-        let state = match gates[0]["state"].as_str() {
-            Some("failed") => "failed",
-            Some("passed") => "completed",
-            _ => "blocked",
-        };
+        let state = rank(&mut gates);
         Ok(Some(
             json!({"state":state,"run":packet.run,"gates":gates,"evidence_digest":digest}),
         ))
+    }
+}
+
+pub fn rank(gates: &mut [Value]) -> &'static str {
+    gates.sort_by_key(|g| match g["state"].as_str() {
+        Some("failed") => 0,
+        Some("passed") => 2,
+        _ => 1,
+    });
+    match gates.first().and_then(|g| g["state"].as_str()) {
+        Some("failed") => "failed",
+        Some("passed") => "completed",
+        _ => "blocked",
     }
 }
 

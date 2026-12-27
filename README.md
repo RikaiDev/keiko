@@ -186,8 +186,29 @@ Missing measurements, changed cohorts or different sample counts block approval.
 Only a complete set of comparable passing measurements exits with code 0 when no prose is supplied.
 
 Pass the same three evidence options to `session` before `--verify` to require the gates even if the provider omits bad news.
-A provider can send `{"action":"report","text":"..."}` to end the session with a review.
-A finish request still needs both the operator's verifier and all required gates to pass.
+A provider sends `{"action":"report","text":"..."}` to request review.
+Keiko returns the findings and a summary derived from the evaluator.
+The provider replies with `{"action":"revise","summary":...}` using the complete summary, including failed and missing gates.
+Keiko compares every field. A pending correction blocks tool calls and finish requests.
+After two unsuccessful attempts, disconnect or exhausted turns, Keiko returns its own assessment.
+A corrected report can still say the experiment failed. Completion always requires a passing verifier and all required gates.
+
+### Reuse a failure across sessions
+
+Use a separate operator-controlled trace parent for each evaluation series.
+For example, use `../experiment/run-01` and `../experiment/run-02` for successive trace directories.
+Keep the same canonical workspace and trace parent for both runs.
+
+When a pinned evaluation fails, Keiko remembers the gate, a baseline fingerprint and its maximum allowed threshold.
+A missing measurement records only the requirement to supply that gate.
+Keiko stores these constraints under `.keiko-guards-*` in the trace parent.
+A later run cannot pass by dropping the gate, changing its baseline, removing evidence or relaxing the threshold.
+A genuine fix on the original protocol can pass without deleting history.
+
+Keep the trace parent outside the agent's write grants.
+A different workspace or trace parent starts a separate history.
+Free text cannot create rules, grant tool access or change executable code.
+The standalone `audit-report` command only reviews its input.
 
 ## Quality checks
 

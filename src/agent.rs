@@ -1,4 +1,5 @@
 use crate::{
+    correction::{self, Repair, Step},
     rules::{self, Rules},
     tools, trace,
 };
@@ -42,6 +43,7 @@ pub struct Options {
 pub enum Proposal {
     Tool { request: Value },
     Report { text: String },
+    Revise { summary: Value },
     Finish {},
 }
 
@@ -155,12 +157,15 @@ pub fn run(
     let mut evidence = Vec::new();
     let mut initial = None;
     let path = opts.trace_dir.join("session.json");
+    let mut training = None;
+    let mut repair = Repair::default();
+    let assess = || correction::assess(root, parent, &opts.evidence);
     let outcome = (|| -> Result<Value> {
         let policy = Rules::load(root)?;
         policy.reviewed_digest(Some(&opts.expect_policy))?;
         policy.enforce(root, None)?;
         policy.allow_command(&opts.verify)?;
-        let training = opts.evidence.evaluate()?;
+        training = assess()?;
         initial = Some(snapshot(root)?);
         let mut observation = Value::Null;
         while turns < opts.max_turns {
@@ -172,15 +177,18 @@ pub fn run(
                 .context("Session deadline exceeded")?;
             let proposal = propose(&context, remaining)?;
             ensure!(Instant::now() < end, "Session deadline exceeded");
-            let (request, verification) = match proposal {
-                Proposal::Report { text } => {
-                    ensure!(!text.trim().is_empty(), "Provide a report to review");
-                    let assessment = opts.evidence.evaluate()?;
-                    ensure!(assessment == training, "Training evidence changed");
-                    return crate::report::review(&text, assessment);
+            let (request, verification) = match repair.route(proposal, training.as_ref())? {
+                Step::Tool(request) => (request, None),
+                Step::Retry(feedback) => {
+                    events.push(json!({"turn":turns,"action":"request_revision","findings":feedback["findings"]}));
+                    observation = feedback;
+                    continue;
                 }
-                Proposal::Tool { request } => (request, None),
-                Proposal::Finish {} => {
+                Step::Stop(result) => {
+                    ensure!(assess()? == training, "Training evidence changed");
+                    return Ok(result);
+                }
+                Step::Verify => {
                     let before = snapshot(root)?;
                     prepare()?;
                     (
@@ -217,17 +225,7 @@ pub fn run(
                     "Workspace changed during verification"
                 );
                 if result["state"] == "executed" && result["exit_code"] == 0 {
-                    if let Some(ref expected) = training {
-                        ensure!(
-                            opts.evidence.evaluate()?.as_ref() == Some(expected),
-                            "Training evidence changed"
-                        );
-                        if expected["state"] != "completed" {
-                            return Ok(
-                                json!({"state":expected["state"],"reason":"Training gates did not all pass","training":expected}),
-                            );
-                        }
-                    }
+                    ensure!(assess()? == training, "Training evidence changed");
                     for (file, expected) in &evidence {
                         ensure!(rules::hash(file)? == *expected, "Tool trace changed");
                     }
@@ -237,6 +235,9 @@ pub fn run(
                         json!({"state":"completed","verified":true,"final_digest":before});
                     if let Some(ref assessment) = training {
                         completed["training"] = assessment.clone();
+                        if repair.accepted() {
+                            completed["report_corrected"] = json!(true);
+                        }
                     }
                     return Ok(completed);
                 }
@@ -245,8 +246,15 @@ pub fn run(
         }
         bail!("Turn budget exhausted")
     })();
-    let mut result =
-        outcome.unwrap_or_else(|e| json!({"state":"failed","reason":format!("{e:#}")}));
+    let mut result = outcome.unwrap_or_else(|e| {
+        let mut result = if repair.pending() {
+            repair.fallback(training.as_ref())
+        } else {
+            json!({"state":"failed"})
+        };
+        result["reason"] = json!(format!("{e:#}"));
+        result
+    });
     if result["state"] != "completed" {
         result["verified"] = json!(false);
     }
