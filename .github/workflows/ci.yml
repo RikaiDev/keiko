@@ -1,0 +1,16 @@
+name: Keiko checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y elan
+      - run: elan toolchain install "$(cat lean-toolchain)"
+      - run: rustup component add clippy rustfmt
+      - run: make quality

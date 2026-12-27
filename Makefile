@@ -1,5 +1,6 @@
-# Standalone checks. These targets do not build, publish, or release the
-# package, and they do not run inside the release gate.
+.PHONY: quality
+quality:
+	sh scripts/quality.sh
 
 .PHONY: content-check
 content-check:

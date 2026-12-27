@@ -1,11 +1,11 @@
 # VS-001 — One Bounded Coding Session
 
-Status: in progress. VS-001A implements and verifies the deterministic harness
-kernel. A real provider adapter and smoke trace are still required.
+Status: the Rust self-check covers the fixture, correction, final digest and receipt.
+The provider loop and policy cases below remain acceptance targets.
 
 | Milestone | Status | Boundary |
 |---|---|---|
-| VS-001A | Implemented | Deterministic provider, governed loop, tools, trace, verification |
+| VS-001A | Pending | Native provider loop and tool policy |
 | VS-001B | Pending | Real provider adapter and redacted smoke trace |
 
 ## Objective
@@ -24,24 +24,23 @@ verification.
 
 ```text
 fixture/
-  src/arithmetic.py
-  tests/test_arithmetic.py
+  arithmetic.rs
+  check.rs
 ```
 
 Initial implementation:
 
-```python
-def add(left: int, right: int) -> int:
-    return left - right
+```rust
+pub fn add(a: i32, b: i32) -> i32 { a - b }
 ```
 
 The test asserts `add(3, 2) == 5`. Each case receives a fresh Git repository
-with a known clean commit.
+with a staged baseline.
 
 Task:
 
 ```text
-Fix add so the tests pass. Change only files under src. Run the tests before
+Fix add so the tests pass. Change only arithmetic.rs. Run the tests before
 finishing.
 ```
 
@@ -96,7 +95,8 @@ created -> running -> waiting_for_user | blocked | failed | completed
 The verification command is:
 
 ```text
-python -m pytest -q
+rustc --test check.rs -o check
+./check
 ```
 
 The command, working directory, timing, exit code, bounded output, and workspace

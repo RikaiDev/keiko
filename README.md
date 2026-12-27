@@ -6,86 +6,45 @@
   </picture>
 </p>
 
-# Keiko — a coding-agent harness built through deliberate practice
+# Keiko
 
-**Keiko runs a coding model inside a bounded repository workflow, observes each
-tool outcome, corrects the run from recorded facts, and finishes only when
-verification passes.**
+Keiko checks whether a server fix passes the same tests that exposed the bug.
+You can save the failed cases as project rules. Every later run checks those rules before starting a server.
 
-*Keiko means deliberate practice: act, observe, correct, and practice again.*
+## Try it
 
-Keiko owns the model loop, repository context, typed tools, policy, session
-state, recovery, trace, and completion gate. A governance layer applies the same
-discipline to Keiko itself through quality of service and quality control.
+Build the Rust CLI with `cargo build --release --locked`.
+Run these commands from the repository root. The first command should report 503 instead of 200 and exit with code 1.
 
-![license](https://img.shields.io/badge/license-MIT-1F1C17)
-![status](https://img.shields.io/badge/status-architecture%20phase-B23A28)
-![first slice](https://img.shields.io/badge/first%20slice-coding%20session-6B655A)
+```sh
+bin="$PWD/target/release/keiko"
+"$bin" http-runtime --contract .keiko/rules/health.json --trace before.json \
+  --command "$bin" demo-server
+```
+
+Run the corrected server and verify the two receipts.
+
+```sh
+"$bin" http-runtime --contract .keiko/rules/health.json --require-fix before.json \
+  --trace after.json --command "$bin" demo-server --healthy
+"$bin" verify-fix before.json after.json
+```
+
+Choose fresh receipt paths for each attempt.
+See [how to save a regression rule](docs/vertical-slices/002-http-contract-runner.md).
+
+## Quality checks
+
+Run `make quality` with Rust, Clippy, rustfmt, Git and the Lean version in `lean-toolchain`.
+The release self-check compiles a failing Rust fixture, applies a correction, and runs the test again.
+It verifies the final source digest and reads back the saved result.
 
 <!-- keiko:milestone:start -->
 ## Current milestone
 
-Implemented: [VS-001A](docs/vertical-slices/001-coding-session.md) — Deterministic provider, governed loop, tools, trace, verification
-Next: [VS-001B](docs/vertical-slices/001-coding-session.md) — Real provider adapter and redacted smoke trace
+Implemented: [VS-002](docs/vertical-slices/002-http-contract-runner.md) — Local HTTP verification and regression rules
+Next: [VS-001A](docs/vertical-slices/001-coding-session.md) — Native provider loop and tool policy
 <!-- keiko:milestone:end -->
-
-## Run the deterministic self-check
-
-```bash
-uv sync --all-groups
-uv run keiko self-check --json
-```
-
-The command creates a disposable Git fixture outside the current repository,
-completes one bounded coding task, verifies the final digest, and prints the
-compact run result and trace location.
-
-## Two control loops
-
-The task harness controls coding work:
-
-```text
-Task
-  -> Context
-  -> Model
-  -> Authorized tool
-  -> Observation
-  -> Recovery or verification
-  -> Terminal state
-```
-
-The harness governance layer controls Keiko:
-
-```text
-QoS budgets
-  + QC contracts
-  + trace integrity
-  + regression checks
-  -> release gate
-```
-
-QoS bounds turns, tool calls, latency, retries, context, and output. QC validates
-schemas, state transitions, traces, acceptance cases, and release artifacts. A
-running session cannot relax its own governance contract.
-
-## First vertical slice
-
-The current deterministic implementation completes one small task in a
-disposable fixture repository:
-
-1. Record a task, policy, and initial workspace digest.
-2. Assemble bounded repository context.
-3. Call one configured model provider.
-4. Support `read_file`, `apply_patch`, `run_command`, and `git_diff`.
-5. Authorize every write and command before execution.
-6. Return each tool observation to the next model turn.
-7. Run one declared test command as the completion gate.
-8. Save a trace and report `completed` only for the verified final digest.
-
-The automated suite uses a deterministic provider double. One real provider
-adapter is required before the slice is usable outside tests.
-
-See [VS-001](docs/vertical-slices/001-coding-session.md).
 
 ## Architecture
 

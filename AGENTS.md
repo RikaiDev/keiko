@@ -36,7 +36,7 @@ Keep this file short. Specifications and long explanations belong under
 - State a rule once in its source-of-truth document and link to it elsewhere.
 - Delete obsolete premises instead of preserving them as narrative history.
 - Slice milestone tables are the status source. README exposes only the managed
-  current-milestone block; update it with the documentation status tool.
+  current-milestone block; check it against the milestone tables in the test suite.
 
 ## Runtime invariants
 
@@ -97,27 +97,24 @@ in the same commit. Fold formatting and generated-file refreshes into that
 commit. Current truth remains in the source-of-truth documents; the commit body
 records how understanding changed at that point in the project.
 
-## Implementation status
+## Native implementation and quality
 
-VS-001A is implemented with a deterministic provider. The session loop, four
-tools, policy, QoS/QC governance, hash-chained trace, verification gate,
-acceptance suite, package build, and installed-wheel self-check are observable.
+Build product code in Rust. Keep formal specifications in Lean.
+The Rust self-check covers a fixed correction. The general provider loop remains pending.
+See [HTTP verification](docs/vertical-slices/002-http-contract-runner.md).
 
-The full VS-001 contract remains incomplete until one real provider adapter and
-redacted smoke trace exist.
+For each recurring failure, reproduce it, encode the invariant at its owner,
+and keep a regression test that fails if the guard disappears.
 
-## Commands
+| Rule | Enforcer |
+|---|---|
+| Require all cases and trusted expectations | `trace::validate`, `trace::enforce`, `Receipt::passed` |
+| Bind corrections to failed evidence | `verify-fix` and `tests/acceptance.rs` |
+| Reject missing results | `proof/Completion.lean` and native coverage tests |
+| Keep native sources and release checks current | `make quality` locally and in CI |
 
-```bash
-uv sync --all-groups
-uv run ruff format --check .
-uv run ruff check .
-uv run mypy src tests
-uv run python scripts/check_readme_status.py --check
-uv run pytest -q
-uv build
-uv run keiko self-check --json
-```
+Run `make quality` before committing. Run `cargo build --locked --release`
+to build the CLI. Run `target/release/keiko self-check --json` to inspect the fixture.
 
 ## Safety
 
