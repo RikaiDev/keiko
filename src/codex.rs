@@ -1,13 +1,13 @@
 //! Codex lifecycle adapter. Persist only routing flags, never prompts or tool results.
 use crate::{
     review::{self, Action, Request},
-    scope::{Gap, Scope},
+    scope::{self, Gap},
     trace,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{fs, io::Write, path::PathBuf};
+use std::{fs, io::Write, path::Path};
 
 #[derive(Serialize, Deserialize, Default)]
 struct State {
@@ -22,21 +22,14 @@ fn string<'a>(event: &'a Value, key: &str) -> &'a str {
 }
 
 fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String>)> {
-    let home =
-        PathBuf::from(std::env::var_os("HOME").context("Missing home")?).join(".local/state/keiko");
+    let home = scope::home()?;
     let file = home.join("scopes.json");
     let id = string(event, "session_id");
     let cwd = string(event, "cwd");
     if id.is_empty() || cwd.is_empty() || !file.is_file() {
         return Ok((json!({}), None));
     }
-    let root = PathBuf::from(cwd).canonicalize()?;
-    let profiles: Vec<Scope> = trace::load(&file)?;
-    let Some(scope) = profiles
-        .iter()
-        .filter(|p| root.starts_with(&p.root))
-        .max_by_key(|p| p.root.components().count())
-    else {
+    let Some(scope) = scope::resolve(&home, Path::new(cwd))? else {
         return Ok((json!({}), None));
     };
     let key = trace::digest(&serde_json::to_vec(&(
@@ -71,8 +64,8 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
         "UserPromptSubmit" => {
             let prompt = string(event, "prompt");
             for rule in &scope.freshness {
-                if rule.invalidate(&home, prompt)? {
-                    notices.push(rule.guidance.as_str());
+                if rule.on_prompt(&home, prompt)? {
+                    notices.push(rule.recheck());
                 }
             }
             let follow = scope.continues(prompt, state.active);
@@ -83,7 +76,7 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                     rules
                         .iter()
                         .filter(|(k, _)| state.gaps.contains(k))
-                        .map(|(_, g)| g.guidance.as_str()),
+                        .map(|(_, g)| g.guidance.clone()),
                 );
             }
             state.active = scope.relevant(prompt) || (state.active && follow);
@@ -109,7 +102,7 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                     state.gaps.insert(key.clone());
                 }
                 if observed || (state.pending && state.gaps.contains(key)) {
-                    notices.push(g.guidance.as_str());
+                    notices.push(g.guidance.clone());
                 }
             }
             if !state.pending && notices.is_empty() {
@@ -124,7 +117,7 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
             let claims = scope.claims(&text);
             for rule in &scope.freshness {
                 if rule.needs_review(&home, &claims)? {
-                    reasons.push(rule.guidance.clone());
+                    reasons.push(rule.recheck());
                 }
             }
             for (key, g) in &rules {
@@ -156,7 +149,7 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
         tmp.persist(path)?;
     }
     if inject {
-        notices.insert(0, scope.context.as_str());
+        notices.insert(0, scope.context.clone());
     }
     let reply = if !notices.is_empty() {
         json!({"hookSpecificOutput":{"hookEventName":kind,"additionalContext":notices.join("\n")}})

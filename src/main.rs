@@ -32,6 +32,8 @@ struct Cli {
 enum Action {
     /// Handle native Codex context and report events.
     CodexHook,
+    /// Recheck a topic through its operator-pinned collector.
+    RefreshEvidence { topic: String },
     /// Read one host-neutral keiko.review.v1 request from stdin.
     Review,
     /// Handle native Antigravity CLI PostInvocation and Stop events.
@@ -95,6 +97,7 @@ fn read_event<T: serde::de::DeserializeOwned>() -> Result<T> {
 }
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::RefreshEvidence { topic } => freshness::refresh(&topic),
         Action::CodexHook => codex::handle(read_event()?),
         Action::Review => Ok(serde_json::to_value(review::decide(read_event()?)?)?),
         Action::AgyHook => agy_hook::handle(read_event()?),

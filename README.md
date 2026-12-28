@@ -246,6 +246,10 @@ A trusted operator or collector writes `~/.local/state/keiko/evidence/<topic>/cu
 
 A matching correction revokes the current revision across sessions. Recheck the source and provide a different revision with a later check time. Missing, expired or conflicting evidence prompts a narrower report. Tool text cannot refresh a receipt.
 
+To request a live check, set `collector_sha256` to the SHA-256 digest of a trusted executable named `collect` in the topic directory. Set `on_request` to a prompt pattern for that topic. When evidence is missing or stale, a matching request prompts the agent to run `keiko refresh-evidence -- TOPIC` from the scoped workspace. The hook itself does no network I/O.
+
+The collector runs without arguments or inherited environment variables. It has five seconds and 64 KiB of combined output. Return one JSON object with `topic`, `revision` and `value`. Reject ambiguous or incomplete source data inside the collector. Keiko supplies the check time. A failed refresh blocks reuse of the previous receipt until a successful check.
+
 ## Publish a checked report with agy
 
 Build Keiko with `cargo build --locked --release`. Run `keiko agy-report` from the reviewed workspace.

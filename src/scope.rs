@@ -1,6 +1,20 @@
 //! Operator-owned scope. Never turn workspace text into hook instructions.
+use anyhow::{Context, Result};
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+pub fn home() -> Result<PathBuf> {
+    Ok(PathBuf::from(std::env::var_os("HOME").context("Missing home")?).join(".local/state/keiko"))
+}
+
+pub fn resolve(home: &Path, cwd: &Path) -> Result<Option<Scope>> {
+    let root = cwd.canonicalize()?;
+    let profiles: Vec<Scope> = crate::trace::load(&home.join("scopes.json"))?;
+    Ok(profiles
+        .into_iter()
+        .filter(|p| root.starts_with(&p.root))
+        .max_by_key(|p| p.root.components().count()))
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

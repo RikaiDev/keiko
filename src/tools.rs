@@ -149,7 +149,7 @@ pub fn dispatch_until(
     Ok(result)
 }
 
-fn run(root: &Path, argv: &[String], deadline: Option<Instant>) -> Result<Value> {
+pub(crate) fn run(root: &Path, argv: &[String], deadline: Option<Instant>) -> Result<Value> {
     let (mut reader, writer) = UnixStream::pair()?;
     reader.set_nonblocking(true)?;
     let mut child = Command::new(&argv[0])

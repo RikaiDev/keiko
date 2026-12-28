@@ -423,3 +423,93 @@ fn changed_requirement_invalidates_other_sessions_and_cannot_be_refreshed_by_tex
     fs::write(evidence.join("current.json"), "bad receipt").unwrap();
     assert!(blocked("Use registration"));
 }
+
+#[test]
+fn refresh_uses_only_the_pinned_source_and_fails_closed() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().canonicalize().unwrap();
+    let state = cwd.join(".local/state/keiko");
+    let dir = state.join("evidence/policy");
+    fs::create_dir_all(&dir).unwrap();
+    let collector = dir.join("collect");
+    let script = "#!/bin/sh\n/bin/cat reading\n";
+    fs::write(&collector, script).unwrap();
+    fs::set_permissions(&collector, fs::Permissions::from_mode(0o700)).unwrap();
+    let profile = json!([{"root":cwd,"triggers":[],"context":"","completion":[],"exclusions":[],"boundaries":[],
+      "freshness":[{"topic":"policy","max_age_seconds":60,"on_request":"check policy","invalidate":"policy changed",
+        "claims":{"a":"use alpha","b":"use beta"},"guidance":"Check policy.",
+        "collector_sha256":format!("{:x}",Sha256::digest(script))}]}]);
+    fs::write(state.join("scopes.json"), profile.to_string()).unwrap();
+    let refresh = |topic: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_keiko"))
+            .current_dir(&cwd)
+            .env("HOME", &cwd)
+            .args(["refresh-evidence", "--", topic])
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("private-marker"));
+        out.status.success()
+    };
+    let stop = |draft: &str| {
+        call(
+            &cwd,
+            "codex-hook",
+            json!({"hook_event_name":"Stop","session_id":"s","cwd":cwd,"last_assistant_message":draft}),
+        )
+    };
+    let reading = |revision: &str, value: &str| {
+        json!({"topic":"policy","revision":revision,"value":value}).to_string()
+    };
+    assert!(
+        stop("Use alpha")["reason"]
+            .as_str()
+            .unwrap()
+            .contains("keiko refresh-evidence -- policy")
+    );
+    let ask = |prompt: &str| {
+        call(
+            &cwd,
+            "codex-hook",
+            json!({"hook_event_name":"UserPromptSubmit","session_id":"request","cwd":cwd,"prompt":prompt}),
+        )
+    };
+    assert!(ask("check policy").to_string().contains("refresh-evidence"));
+    assert_eq!(ask("unrelated"), json!({}));
+    assert!(!refresh("../policy"));
+    let source = dir.join("reading");
+    fs::write(&source, reading("one", "a")).unwrap();
+    assert!(refresh("policy"));
+    assert_eq!(ask("check policy"), json!({}));
+    assert_eq!(stop("Use alpha"), json!({}));
+    assert_eq!(stop("Use beta")["decision"], "block");
+    let saved = fs::read(dir.join("current.json")).unwrap();
+    for bad in [
+        "private-marker".into(),
+        reading("one", "unknown"),
+        reading("one", "a") + &reading("two", "b"),
+    ] {
+        fs::write(&source, bad).unwrap();
+        assert!(!refresh("policy"));
+        assert_eq!(stop("Use alpha")["decision"], "block");
+        assert_eq!(fs::read(dir.join("current.json")).unwrap(), saved);
+    }
+    fs::write(&source, reading("one", "a")).unwrap();
+    assert!(refresh("policy"));
+    let prompt = call(
+        &cwd,
+        "codex-hook",
+        json!({"hook_event_name":"UserPromptSubmit","session_id":"other","cwd":cwd,"prompt":"policy changed"}),
+    );
+    assert!(prompt.to_string().contains("refresh-evidence"));
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(!refresh("policy"));
+    fs::write(&source, reading("two", "b")).unwrap();
+    assert!(refresh("policy"));
+    assert_eq!(stop("Use beta"), json!({}));
+    fs::write(&collector, "#!/bin/sh\ntouch untrusted\n").unwrap();
+    assert!(!refresh("policy"));
+    assert!(!dir.join("untrusted").exists());
+    assert_eq!(stop("Use beta")["decision"], "block");
+}
