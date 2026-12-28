@@ -97,3 +97,69 @@ fn native_actions_are_scoped_to_one_turn() {
     save(vec![tool]);
     assert_eq!(hook(&post), json!({}));
 }
+
+#[test]
+fn scoped_gaps_survive_compaction_without_recording_tool_data() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join(".local/state/keiko");
+    fs::create_dir_all(&dir).unwrap();
+    let profile = json!([{"root":d.path().canonicalize().unwrap(),"triggers":["batch"],"context":"Inspect mapping","completion":["all passed"],"exclusions":["not all passed"],"boundaries":[],
+    "gaps":[
+     {"signal":"cache.db","claim":"latest message","guidance":"Read live messages."},
+     {"signal":"items.{0,5}\\[\\]","claim":"device missing","guidance":"Check reverse links."},
+     {"signal":"timed out","claim":"all passed","guidance":"Keep the interrupted run separate."}
+    ]}]);
+    fs::write(dir.join("scopes.json"), profile.to_string()).unwrap();
+    let hook = |kind: &str, mut e: Value| {
+        e["cwd"] = json!(d.path());
+        e["session_id"] = json!("test");
+        e["hook_event_name"] = json!(kind);
+        call(d.path(), "codex-hook", e)
+    };
+    for (input, response, claim, narrow) in [
+        (
+            "query cache.db",
+            "ok",
+            "Latest message verified",
+            "Cached message only",
+        ),
+        (
+            "get plan",
+            r#"{"items":[]}"#,
+            "Device missing",
+            "Plan list is empty",
+        ),
+        (
+            "batch",
+            "timed out",
+            "All passed",
+            "Two done, third interrupted",
+        ),
+    ] {
+        hook("UserPromptSubmit", json!({"prompt":"batch"}));
+        let notice = hook(
+            "PostToolUse",
+            json!({"tool_input":{"cmd":input},"tool_response":format!("{response} private-marker")}),
+        );
+        assert!(notice["hookSpecificOutput"]["additionalContext"].is_string());
+        hook("PostCompact", json!({}));
+        hook("PostToolUse", json!({"tool_response":"healthy"}));
+        let stop = json!({"last_assistant_message":claim});
+        assert_eq!(hook("Stop", stop.clone())["decision"], "block");
+        let mut other = stop.clone();
+        other["agent_id"] = json!("other");
+        assert_eq!(hook("Stop", other), json!({}));
+        assert_eq!(
+            hook("Stop", json!({"last_assistant_message":narrow})),
+            json!({})
+        );
+        hook("UserPromptSubmit", json!({"prompt":"continue"}));
+        assert_eq!(hook("Stop", stop.clone())["decision"], "block");
+        hook("UserPromptSubmit", json!({"prompt":"new task"}));
+        assert_eq!(hook("Stop", stop), json!({}));
+    }
+    for f in fs::read_dir(dir.join("sessions")).unwrap() {
+        let data = fs::read_to_string(f.unwrap().path()).unwrap();
+        assert!(!data.contains("private-marker") && !data.contains("cache.db"));
+    }
+}

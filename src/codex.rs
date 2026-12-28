@@ -1,7 +1,7 @@
 //! Codex lifecycle adapter. Persist only routing flags, never prompts or tool results.
 use crate::{
     review::{self, Action, Request},
-    scope::Scope,
+    scope::{Gap, Scope},
     trace,
 };
 use anyhow::{Context, Result};
@@ -13,6 +13,8 @@ use std::{fs, io::Write, path::PathBuf};
 struct State {
     active: bool,
     pending: bool,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    gaps: std::collections::BTreeSet<String>,
 }
 
 fn string<'a>(event: &'a Value, key: &str) -> &'a str {
@@ -44,12 +46,27 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
     ))?);
     let dir = home.join("sessions");
     let path = dir.join(key);
+    // Serialize concurrent tool callbacks across the read-modify-rename boundary.
+    let _lock = if !scope.gaps.is_empty() {
+        let lock = fs::File::create(home.join("sessions.lock"))?;
+        lock.lock()?;
+        Some(lock)
+    } else {
+        None
+    };
     let mut state: State = if path.is_file() {
         trace::load(&path)?
     } else {
         State::default()
     };
     let mut inject = false;
+    let mut notices = Vec::new();
+    let rules = scope
+        .gaps
+        .iter()
+        .map(|g| Ok((g.key()?, g)))
+        .collect::<Result<Vec<_>>>()?;
+    state.gaps.retain(|k| rules.iter().any(|(key, _)| key == k));
     match kind {
         "UserPromptSubmit" => {
             let prompt = string(event, "prompt");
@@ -57,39 +74,84 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                 prompt.trim().to_lowercase().as_str(),
                 "繼續" | "接著做" | "好" | "下一步" | "continue" | "resume"
             );
+            if !follow {
+                state.gaps.clear();
+            } else {
+                notices.extend(
+                    rules
+                        .iter()
+                        .filter(|(k, _)| state.gaps.contains(k))
+                        .map(|(_, g)| g.guidance.as_str()),
+                );
+            }
             state.active = scope.relevant(prompt) || (state.active && follow);
             state.pending = false;
             inject = state.active;
         }
         "PostCompact" => {
-            state.pending = state.active;
+            state.pending = state.active || !state.gaps.is_empty();
         }
         "PostToolUse" => {
-            if !state.active && scope.relevant(&event["tool_input"].to_string()) {
+            let input = event["tool_input"].to_string();
+            if !state.active && scope.relevant(&input) {
                 state.active = true;
                 state.pending = true;
             }
-            if !state.pending {
+            let response = &event["tool_response"];
+            let encoded;
+            let output = if let Some(s) = response.as_str() {
+                s
+            } else {
+                encoded = response.to_string();
+                &encoded
+            };
+            for (key, g) in &rules {
+                let observed = !state.gaps.contains(key)
+                    && (Gap::matches(&g.signal, &input)? || Gap::matches(&g.signal, output)?);
+                if observed {
+                    state.gaps.insert(key.clone());
+                }
+                if observed || (state.pending && state.gaps.contains(key)) {
+                    notices.push(g.guidance.as_str());
+                }
+            }
+            if !state.pending && notices.is_empty() {
                 return Ok((json!({}), None));
             }
-            inject = true;
+            inject = state.pending && state.active;
             state.pending = false;
         }
-        "Stop" if state.active || scope.relevant(draft) => {
-            let missing = scope.missing(draft);
-            let reason=(!missing.is_empty()).then(||format!("The whole-flow claim omits {}. {} Reconcile with existing evidence. Narrow the claim if checks are missing. Do not start a qualification run from this hook.",missing.join(", "),scope.context));
-            return Ok((json!({}), reason));
+        "Stop" => {
+            let mut reasons = Vec::new();
+            for (key, g) in &rules {
+                if state.gaps.contains(key) && Gap::matches(&g.claim, draft)? {
+                    reasons.push(format!(
+                        "Narrow the claim to observed evidence. {}",
+                        g.guidance
+                    ));
+                }
+            }
+            if state.active || scope.relevant(draft) {
+                let missing = scope.missing(draft);
+                if !missing.is_empty() {
+                    reasons.push(format!("The whole-flow claim omits {}. {} Reconcile with existing evidence. Narrow the claim if checks are missing. Do not start a qualification run from this hook.",missing.join(", "),scope.context));
+                }
+            }
+            return Ok((json!({}), (!reasons.is_empty()).then(|| reasons.join("\n"))));
         }
         _ => return Ok((json!({}), None)),
     }
-    if state.active || path.exists() {
+    if state.active || !state.gaps.is_empty() || path.exists() {
         fs::create_dir_all(&dir)?;
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(&serde_json::to_vec(&state)?)?;
         tmp.persist(path)?;
     }
-    let reply = if inject {
-        json!({"hookSpecificOutput":{"hookEventName":kind,"additionalContext":scope.context}})
+    if inject {
+        notices.insert(0, scope.context.as_str());
+    }
+    let reply = if !notices.is_empty() {
+        json!({"hookSpecificOutput":{"hookEventName":kind,"additionalContext":notices.join("\n")}})
     } else {
         json!({})
     };

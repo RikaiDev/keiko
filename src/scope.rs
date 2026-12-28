@@ -11,6 +11,29 @@ pub struct Scope {
     pub completion: Vec<String>,
     pub exclusions: Vec<String>,
     pub boundaries: Vec<Boundary>,
+    #[serde(default)]
+    pub gaps: Vec<Gap>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gap {
+    pub signal: String,
+    pub claim: String,
+    pub guidance: String,
+}
+
+impl Gap {
+    pub fn key(&self) -> anyhow::Result<String> {
+        Ok(crate::trace::digest(&serde_json::to_vec(self)?))
+    }
+    pub fn matches(pattern: &str, text: &str) -> anyhow::Result<bool> {
+        anyhow::ensure!(!pattern.trim().is_empty(), "Empty gap pattern");
+        Ok(regex::RegexBuilder::new(pattern)
+            .case_insensitive(true)
+            .build()?
+            .is_match(text))
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
