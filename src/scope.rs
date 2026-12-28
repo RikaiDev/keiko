@@ -27,12 +27,11 @@ impl Gap {
     pub fn key(&self) -> anyhow::Result<String> {
         Ok(crate::trace::digest(&serde_json::to_vec(self)?))
     }
-    pub fn matches(pattern: &str, text: &str) -> anyhow::Result<bool> {
+    pub fn pattern(pattern: &str) -> anyhow::Result<regex::Regex> {
         anyhow::ensure!(!pattern.trim().is_empty(), "Empty gap pattern");
         Ok(regex::RegexBuilder::new(pattern)
             .case_insensitive(true)
-            .build()?
-            .is_match(text))
+            .build()?)
     }
 }
 #[derive(Deserialize)]
@@ -52,15 +51,62 @@ impl Scope {
     pub fn relevant(&self, text: &str) -> bool {
         contains(&text.to_lowercase(), &self.triggers)
     }
-    pub fn missing(&self, draft: &str) -> Vec<&str> {
-        let text = draft.to_lowercase();
-        if !contains(&text, &self.completion) || contains(&text, &self.exclusions) {
-            return vec![];
-        }
-        self.boundaries
+    pub fn continues(&self, prompt: &str, active: bool) -> bool {
+        let text = prompt.trim().to_lowercase();
+        if ["new task", "start over", "新任務", "重新開始"]
             .iter()
-            .filter(|b| !contains(&text, &b.terms))
-            .map(|b| b.name.as_str())
-            .collect()
+            .any(|p| text.starts_with(p))
+        {
+            return false;
+        }
+        let request = text
+            .strip_prefix("please ")
+            .or_else(|| text.strip_prefix('請'))
+            .unwrap_or(&text)
+            .trim_start();
+        let first = request
+            .split(|c: char| !c.is_alphanumeric())
+            .next()
+            .unwrap_or_default();
+        matches!(first, "continue" | "resume" | "好")
+            || ["繼續", "接著做", "下一步", "接續"]
+                .iter()
+                .any(|p| request.starts_with(p))
+            || (active && self.relevant(&text))
+    }
+
+    pub fn claims<'a>(&self, draft: &'a str) -> Vec<&'a str> {
+        let mut claims = Vec::new();
+        for sentence in draft
+            .split(['\n', '。', '！', '？', ';', '；', '!', '?'])
+            .flat_map(|line| line.split(". "))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if contains(sentence, &self.exclusions) {
+                claims.extend(
+                    sentence
+                        .split([',', '，'])
+                        .map(str::trim)
+                        .filter(|part| !part.is_empty() && !contains(part, &self.exclusions)),
+                );
+            } else {
+                claims.push(sentence);
+            }
+        }
+        claims
+    }
+
+    pub fn missing(&self, claims: &[&str]) -> Vec<&str> {
+        let mut missing = Vec::new();
+        for claim in claims.iter().filter(|c| contains(c, &self.completion)) {
+            for boundary in &self.boundaries {
+                let name = boundary.name.as_str();
+                if !contains(claim, &boundary.terms) && !missing.contains(&name) {
+                    missing.push(name);
+                }
+            }
+        }
+        missing
     }
 }

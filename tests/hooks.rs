@@ -155,7 +155,42 @@ fn scoped_gaps_survive_compaction_without_recording_tool_data() {
         );
         hook("UserPromptSubmit", json!({"prompt":"continue"}));
         assert_eq!(hook("Stop", stop.clone())["decision"], "block");
-        hook("UserPromptSubmit", json!({"prompt":"new task"}));
+        let guidance = notice["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap();
+        for prompt in [
+            "Please continue checking the third input.",
+            "Resume the batch from the last receipt.",
+            "繼續，先核對第三份",
+            "Check the batch again",
+        ] {
+            let n = hook("UserPromptSubmit", json!({"prompt":prompt}));
+            assert!(
+                n["hookSpecificOutput"]["additionalContext"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(guidance),
+                "{prompt}"
+            );
+            assert_eq!(hook("Stop", stop.clone())["decision"], "block");
+        }
+        if input == "batch" {
+            assert_eq!(
+                hook("Stop", json!({"last_assistant_message":"Not all passed."})),
+                json!({})
+            );
+            assert_eq!(
+                hook(
+                    "Stop",
+                    json!({"last_assistant_message":"Not all passed. All passed."})
+                )["decision"],
+                "block"
+            );
+        }
+        hook("UserPromptSubmit", json!({"prompt":"new task: batch"}));
         assert_eq!(hook("Stop", stop), json!({}));
     }
     for f in fs::read_dir(dir.join("sessions")).unwrap() {

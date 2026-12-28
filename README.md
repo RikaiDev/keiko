@@ -235,7 +235,7 @@ Stop uses the shared report screen. A flagged answer requests one correction. A 
 
 Optional project profiles live in `~/.local/state/keiko/scopes.json`. Each profile has a canonical workspace root, trigger phrases, a short context reminder, whole-task completion phrases, exclusions and named boundaries with matching terms.
 The first tool result after compaction restores the active reminder. Optional `gaps` entries pair a `signal` pattern in tool input or output with a `claim` pattern in the final reply and fixed `guidance`. Both patterns use case-insensitive Rust regex syntax.
-A match prompts a narrower report. Keiko stores routing flags and fingerprints of matching rules per project, session and agent. Compaction and short continuation prompts retain them. A new task prompt clears them. Tool text cannot certify a result.
+A match prompts a narrower report. Keiko stores routing flags and fingerprints of matching rules per project, session and agent. Compaction, a continuation request and a follow-up naming the active scope retain them. An unrelated prompt or an explicit new task clears them. State the checked boundaries alongside each completion claim. A qualification in a separate sentence cannot cancel that check. Tool text cannot certify a result.
 A missing boundary triggers a request to check the evidence or narrow a completion claim. Mentioning a boundary cannot prove it passed.
 
 ## Publish a checked report with agy

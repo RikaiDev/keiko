@@ -70,10 +70,7 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
     match kind {
         "UserPromptSubmit" => {
             let prompt = string(event, "prompt");
-            let follow = matches!(
-                prompt.trim().to_lowercase().as_str(),
-                "繼續" | "接著做" | "好" | "下一步" | "continue" | "resume"
-            );
+            let follow = scope.continues(prompt, state.active);
             if !follow {
                 state.gaps.clear();
             } else {
@@ -106,8 +103,12 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                 &encoded
             };
             for (key, g) in &rules {
-                let observed = !state.gaps.contains(key)
-                    && (Gap::matches(&g.signal, &input)? || Gap::matches(&g.signal, output)?);
+                let observed = if state.gaps.contains(key) {
+                    false
+                } else {
+                    let signal = Gap::pattern(&g.signal)?;
+                    signal.is_match(&input) || signal.is_match(output)
+                };
                 if observed {
                     state.gaps.insert(key.clone());
                 }
@@ -123,8 +124,14 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
         }
         "Stop" => {
             let mut reasons = Vec::new();
+            let text = draft.to_lowercase();
+            let claims = scope.claims(&text);
             for (key, g) in &rules {
-                if state.gaps.contains(key) && Gap::matches(&g.claim, draft)? {
+                if !state.gaps.contains(key) {
+                    continue;
+                }
+                let pattern = Gap::pattern(&g.claim)?;
+                if claims.iter().any(|c| pattern.is_match(c)) {
                     reasons.push(format!(
                         "Narrow the claim to observed evidence. {}",
                         g.guidance
@@ -132,7 +139,7 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                 }
             }
             if state.active || scope.relevant(draft) {
-                let missing = scope.missing(draft);
+                let missing = scope.missing(&claims);
                 if !missing.is_empty() {
                     reasons.push(format!("The whole-flow claim omits {}. {} Reconcile with existing evidence. Narrow the claim if checks are missing. Do not start a qualification run from this hook.",missing.join(", "),scope.context));
                 }

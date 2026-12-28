@@ -52,6 +52,20 @@ fn recover_scope_without_storing_messages_or_exporting_project_context() {
         "PostToolUse"
     );
     assert_eq!(call("PostToolUse", json!({})), json!({}));
+    for text in [
+        "Not all done. Preview all done.",
+        "Not all done, but preview all done.",
+        "Not all done，preview all done.",
+        "Not all done; preview all done.",
+        "Plan and readback are pending. Preview all done.",
+        "Not all done。Preview all done。",
+    ] {
+        assert_eq!(
+            call("Stop", json!({"last_assistant_message":text}))["decision"],
+            "block",
+            "{text}"
+        );
+    }
     let draft = "Preview all done";
     let blocked = call("Stop", json!({"last_assistant_message":draft}));
     assert_eq!(blocked["decision"], "block");
