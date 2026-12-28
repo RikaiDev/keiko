@@ -169,7 +169,12 @@ pub fn handle(event: Value) -> Result<Value> {
         let check = if tool.is_empty() || cwd.is_empty() || input.is_null() {
             Err(anyhow::anyhow!("Missing action context"))
         } else {
-            crate::action_guard::check(Path::new(cwd), tool, input)
+            crate::action_guard::check(Path::new(cwd), tool, input).and_then(|()| {
+                if let Some(reason) = crate::practice::event(&event, kind)? {
+                    anyhow::bail!("{reason}")
+                }
+                Ok(())
+            })
         };
         return Ok(match check {
             Ok(()) => json!({}),
@@ -178,7 +183,21 @@ pub fn handle(event: Value) -> Result<Value> {
         });
     }
     let draft = string(&event, "last_assistant_message");
-    let (reply, scope) = route(&event, kind, draft)?;
+    let (mut reply, scope) = route(&event, kind, draft)?;
+    let practice = crate::practice::event(&event, kind)?;
+    if kind != "Stop"
+        && let Some(note) = &practice
+    {
+        let previous = reply["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or("");
+        let context = if previous.is_empty() {
+            note.clone()
+        } else {
+            format!("{previous}\n{note}")
+        };
+        reply = json!({"hookSpecificOutput":{"hookEventName":kind,"additionalContext":context}});
+    }
     if kind != "Stop" || draft.trim().is_empty() {
         return Ok(reply);
     }
@@ -187,7 +206,7 @@ pub fn handle(event: Value) -> Result<Value> {
         draft: draft.into(),
         previous: None,
     })?;
-    let mut reasons = Vec::new();
+    let mut reasons: Vec<String> = practice.into_iter().collect();
     if let Some(reason) = scope {
         reasons.push(reason);
     }

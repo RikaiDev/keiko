@@ -7,6 +7,7 @@ mod correction;
 mod freshness;
 mod learning;
 mod observation;
+mod practice;
 mod report;
 mod review;
 mod rules;

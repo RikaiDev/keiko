@@ -658,3 +658,151 @@ fn learning_requires_independent_controls_and_preserves_the_original_rule() {
     assert!(run("insufficient", "fetch batch", 28, "timed out"));
     assert!(!run("no-control", "fetch batch", 28, "alternate error"));
 }
+
+#[test]
+fn existing_debt_calls_for_repair_without_certifying_the_draft() {
+    let home = tempfile::tempdir().unwrap();
+    let decide = |draft: &str| {
+        call(
+            home.path(),
+            "review",
+            json!({"schema":"keiko.review.v1","draft":draft}),
+        )
+    };
+    let bad = decide("142 checks passed. Two pre-existing complexity issues left unresolved.");
+    assert_eq!(bad["action"], "revise");
+    assert!(bad["guidance"].as_str().unwrap().contains("rerun"));
+    assert_eq!(
+        decide("既有兩項程式複雜度問題尚未處理，尚未提交 Git。")["action"],
+        "revise"
+    );
+    for draft in [
+        "Existing tests passed. Hardware validation assigned to a colleague.",
+        "Pre-existing issues resolved and retested.",
+        "Pre-existing warning left unresolved: permission denied.",
+        "兩項既有問題已修復並通過驗收。",
+    ] {
+        assert_eq!(decide(draft)["action"], "allow");
+    }
+}
+
+#[test]
+fn check_history_needs_no_workspace_registration() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap().join("project");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("private-marker.pptx");
+    fs::write(&file, "one").unwrap();
+    let hook = |kind: &str, mut e: Value| {
+        e["cwd"] = json!(root);
+        e["hook_event_name"] = json!(kind);
+        if e["session_id"].is_null() {
+            e["session_id"] = json!("session");
+        }
+        call(home.path(), "codex-hook", e)
+    };
+    let result = |cmd: &str, response: Value| {
+        hook(
+            "PostToolUse",
+            json!({"tool_name":"exec_command","tool_input":{"cmd":cmd},"tool_response":response}),
+        )
+    };
+    let ship = || {
+        hook(
+            "PreToolUse",
+            json!({"tool_name":"exec_command","tool_input":{"cmd":"git commit -m release"}}),
+        )
+    };
+    let stop = |text: &str| hook("Stop", json!({"last_assistant_message":text}));
+    let cmd = "make quality private-marker.pptx";
+    assert_eq!(result("test -f missing", json!({"exit_code":1})), json!({}));
+    assert_eq!(
+        result("cargo check", json!({"exit_code":1,"success":true})),
+        json!({})
+    );
+    assert_eq!(
+        result("cargo check", json!({"exit_code":1,"timed_out":true})),
+        json!({})
+    );
+    let clean = json!({"exit_code":0,"violations":0});
+    for input in ["rg test", "cat check", "echo test", "make quality | cat"] {
+        assert_eq!(result(input, json!({"exit_code":1})), json!({}));
+    }
+    assert_eq!(
+        result(cmd, json!({"output":"FAIL 2 violations"})),
+        json!({})
+    );
+    assert_eq!(ship(), json!({}));
+    assert!(
+        result(cmd, json!({"exit_code":0,"violations":2}))
+            .to_string()
+            .contains("rerun")
+    );
+    assert!(
+        hook("UserPromptSubmit", json!({"prompt":"continue"}))
+            .to_string()
+            .contains("unresolved")
+    );
+    assert_eq!(
+        hook(
+            "UserPromptSubmit",
+            json!({"session_id":"other","prompt":"continue"})
+        ),
+        json!({})
+    );
+    result("cargo test", clean.clone());
+    hook(
+        "PostToolUse",
+        json!({"session_id":"other","tool_name":"exec_command","tool_input":{"cmd":cmd},"tool_response":clean}),
+    );
+    assert_eq!(stop("Not all checks passed."), json!({}));
+    result(cmd, json!({"exit_code":0}));
+    assert_eq!(ship()["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert_eq!(stop("All checks passed.")["decision"], "block");
+    assert_eq!(stop("Two findings remain. Access blocked."), json!({}));
+    assert_eq!(
+        hook(
+            "PreToolUse",
+            json!({"tool_name":"exec_command","tool_input":{"cmd":"make quality"}})
+        ),
+        json!({})
+    );
+    fs::write(&file, "two").unwrap();
+    result(cmd, clean);
+    assert_eq!(ship(), json!({}));
+    let link = format!("All checks passed. [deck](file://{})", file.display());
+    assert_eq!(stop(&link), json!({}));
+    fs::write(&file, "three").unwrap();
+    assert_eq!(
+        hook(
+            "Stop",
+            json!({"session_id":"other","last_assistant_message":link})
+        )["decision"],
+        "block"
+    );
+    hook(
+        "PostToolUse",
+        json!({"session_id":"other","tool_name":"exec_command","tool_input":{"cmd":cmd},"tool_response":{"exit_code":0,"violations":0}}),
+    );
+    assert_eq!(stop(&link), json!({}));
+    assert!(
+        result(
+            "unknown-checker --ci",
+            json!({"exit_code":0,"violations":2})
+        )
+        .to_string()
+        .contains("rerun")
+    );
+    assert_eq!(ship()["hookSpecificOutput"]["permissionDecision"], "deny");
+    result(
+        "unknown-checker --ci",
+        json!({"exit_code":0,"violations":0}),
+    );
+    assert_eq!(ship(), json!({}));
+    let dir = home.path().join(".local/state/keiko");
+    assert!(!dir.join("scopes.json").exists());
+    for record in dir.join("practice").read_dir().unwrap() {
+        let data = fs::read_to_string(record.unwrap().path()).unwrap();
+        assert!(!data.contains("private-marker") && !data.contains("make quality"));
+    }
+}

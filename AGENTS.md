@@ -122,6 +122,7 @@ and keep a regression test that fails if the guard disappears.
 | Keep correction bounded and learned gates restrictive | `correction::Repair`, `correction::assess` and `tests/report.rs` |
 | Surface training failures and block incomparable gates | `report::Evidence::evaluate`, `agent::run` and `tests/report.rs` |
 | Require fresh session verification and bounded turns | `agent::run` and `tests/agent.rs` |
+| Carry observed violations without prior registration and reject deferral by age | `practice::event`, `review::decide` and `tests/hooks.rs` |
 | Bind corrections to failed evidence | `verify-fix` and `tests/acceptance.rs` |
 | Reject missing results | `proof/Completion.lean` and native coverage tests |
 | Keep native sources and release checks current | `make quality` locally and in CI |

@@ -233,6 +233,12 @@ Use the buffered command below when the first draft must stay private.
 Register `keiko codex-hook` for UserPromptSubmit, PostCompact, PostToolUse and Stop. Review each new hook in Codex.
 Stop uses the shared report screen. A flagged answer requests one correction. A remaining concern produces a warning.
 
+Keiko tracks failed checks without a project profile. A direct check such as `make quality` needs a numeric exit code from the host. Keiko also recognizes a structured `violations` count on direct shell results. Text in a log cannot set this count. An unresolved positive count stops direct `git commit` and `git push` requests in that session. To clear it, rerun the same check with the same tool and arguments in that workspace and session. It must exit successfully and report zero violations.
+
+Keiko stores fingerprints and flags under `~/.local/state/keiko/practice`. When a failed check recovers and its last argument names a local file, Keiko remembers that revision. A later prompt or broad success claim linking a changed file can request another check. Use an absolute file link. This applies to regular files up to 16 MiB in the working directory tree. Compound commands and unstructured tool results need separate review.
+
+The shared draft screen asks the agent to address findings it dismisses as pre-existing. A draft can prompt a correction. Only observed tool results change check history.
+
 Optional project profiles live in `~/.local/state/keiko/scopes.json`. Each profile has a canonical workspace root, trigger phrases, a short context reminder, whole-task completion phrases, exclusions and named boundaries with matching terms.
 The first tool result after compaction restores the active reminder. Optional `gaps` entries pair a `signal` pattern in tool input or output with a `claim` pattern in the final reply and fixed `guidance`. Both patterns use case-insensitive Rust regex syntax.
 Set a gap’s `source` to `input` to check a requested operation or `output` to check the tool response. The default, `either`, checks both. For example, use `output` for a timeout rule so searching for a timeout message does not trigger it.

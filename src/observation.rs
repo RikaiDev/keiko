@@ -113,3 +113,70 @@ impl<'a> Observation<'a> {
             || (failed && (matches("stdout") || matches("content")))
     }
 }
+
+// Only structured process results can create or resolve obligations.
+pub fn check_outcome(tool: &str, cmd: &str, result: &Value) -> Option<(bool, Option<u64>)> {
+    let code = result["exit_code"]
+        .as_i64()
+        .filter(|v| (0..=255).contains(v))?;
+    if Observation::signature(tool, cmd, 1).is_none()
+        || result.get("session_id").is_some_and(|v| !v.is_null())
+        || result["timed_out"] == true
+    {
+        return None;
+    }
+    let mut words = cmd.split_whitespace();
+    let first = words.next()?;
+    let exe = if first == "rtk" {
+        words.next().unwrap_or("")
+    } else {
+        first
+    }
+    .rsplit('/')
+    .next()
+    .unwrap_or("");
+    let check = |s: &str| {
+        matches!(
+            s,
+            "check"
+                | "lint"
+                | "verify"
+                | "audit"
+                | "clippy"
+                | "quality"
+                | "test"
+                | "validate"
+                | "gate"
+        )
+    };
+    if result.get("violations").is_none()
+        && !((check(exe) && exe != "test")
+            || matches!(
+                exe,
+                "cargo"
+                    | "make"
+                    | "npm"
+                    | "pnpm"
+                    | "yarn"
+                    | "dotnet"
+                    | "go"
+                    | "just"
+                    | "uv"
+                    | "ruff"
+                    | "biome"
+                    | "design-evidence"
+            ) && check(words.next().unwrap_or("")))
+    {
+        return None;
+    }
+    if code != 0 && (result["success"] == true || result["isError"] == false)
+        || code == 0 && (result["success"] == false || result["isError"] == true)
+    {
+        return None;
+    }
+    let violations = match result.get("violations") {
+        Some(v) => Some(v.as_u64()?),
+        None => None,
+    };
+    Some((code != 0 || violations.is_some_and(|n| n > 0), violations))
+}

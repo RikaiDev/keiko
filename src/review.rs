@@ -87,6 +87,10 @@ pub fn decide(input: Request) -> Result<Decision> {
             reasons.push(f.clone());
         }
     }
+    let deferred = deferral(&text);
+    if deferred {
+        reasons.push(json!({"code":"unresolved_existing_finding"}));
+    }
     if let Some(old) = &input.previous {
         for f in findings(old)? {
             if f["code"] == "reported_limit_exceeded" {
@@ -129,6 +133,74 @@ pub fn decide(input: Request) -> Result<Decision> {
         action,
         verified: false,
         reasons,
-        guidance: guidance.into(),
+        guidance: if deferred {
+            crate::practice::FIX.into()
+        } else {
+            guidance.into()
+        },
     })
+}
+
+fn deferral(text: &str) -> bool {
+    text.split(['。', '！', '？', '\n', ';', '；', '.'])
+        .any(|s| {
+            let has = |terms: &[&str]| terms.iter().any(|term| s.contains(term));
+            has(&[
+                "既有",
+                "既存",
+                "原有",
+                "早就存在",
+                "不是本次",
+                "非本次",
+                "pre-existing",
+                "preexisting",
+                "already existed",
+            ]) && has(&[
+                "問題",
+                "違規",
+                "不合規",
+                "警告",
+                "錯誤",
+                "複雜度",
+                "技術債",
+                "issue",
+                "violation",
+                "warning",
+                "complexity",
+                "error",
+                "debt",
+            ]) && has(&[
+                "未處理",
+                "不處理",
+                "未修",
+                "不修",
+                "先擱",
+                "略過",
+                "不在本次",
+                "留待",
+                "不歸",
+                "不屬於本次",
+                "與本次無關",
+                "非本次造成",
+                "不是我本次造成",
+                "不是我造成",
+                "不在這次範圍",
+                "非本次引入",
+                "不是本次造成",
+                "out of scope",
+                "left unresolved",
+                "not addressed",
+                "not my change",
+                "untouched",
+                "ignored",
+            ]) && !has(&[
+                "權限不足",
+                "無寫入權限",
+                "唯讀",
+                "permission denied",
+                "read-only",
+                "依你的指示",
+                "per your request",
+            ])
+        })
 }
