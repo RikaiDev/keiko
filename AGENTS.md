@@ -113,6 +113,7 @@ and keep a regression test that fails if the guard disappears.
 | Admit exact tool calls before effects | `tools::dispatch`, `Rules::allow_write`, `Rules::allow_command` and `tests/tools.rs` |
 | Distinguish a tool request from its result | `scope::Gap::observed` and `tests/hooks.rs` |
 | Separate inspection content from execution diagnostics | `observation::Observation::diagnostic_matches` and `tests/hooks.rs` |
+| Replay diagnostic candidates against independent controls before use | `learning::observed` and `tests/hooks.rs` |
 | Recheck time-sensitive claims against the current topic revision | `freshness::Requirement` and `tests/hooks.rs` |
 | Request and validate a source refresh without running network operations in hooks | `freshness::refresh`, `Requirement::on_prompt` and `tests/hooks.rs` |
 | Veto protected actions before admission | `action_guard::check`, `tests/tools.rs` and `tests/hooks.rs` |

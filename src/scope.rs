@@ -28,6 +28,8 @@ pub struct Scope {
     #[serde(default)]
     pub gaps: Vec<Gap>,
     #[serde(default)]
+    pub learning: Vec<crate::learning::Lesson>,
+    #[serde(default)]
     pub freshness: Vec<crate::freshness::Requirement>,
 }
 
@@ -59,6 +61,9 @@ impl SignalSource {
 }
 
 impl Gap {
+    pub fn diagnostic(&self) -> bool {
+        matches!(self.source, SignalSource::Diagnostic)
+    }
     pub fn observed(&self, evidence: &crate::observation::Observation<'_>) -> anyhow::Result<bool> {
         let pattern = Self::pattern(&self.signal)?;
         Ok(match self.source {

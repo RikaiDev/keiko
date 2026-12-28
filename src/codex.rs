@@ -97,7 +97,8 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                 state.pending = true;
             }
             for (key, g) in &rules {
-                let observed = !state.gaps.contains(key) && g.observed(&observation)?;
+                let observed = !state.gaps.contains(key)
+                    && crate::learning::observed(&home, &scope, key, g, &observation)?;
                 if observed {
                     state.gaps.insert(key.clone());
                 }

@@ -547,3 +547,114 @@ fn pre_tool_use_only_vetoes_matching_actions() {
     }
     assert!(!state.join("sessions").exists());
 }
+
+#[test]
+fn learning_requires_independent_controls_and_preserves_the_original_rule() {
+    use sha2::{Digest, Sha256};
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().canonicalize().unwrap();
+    let dir = cwd.join(".local/state/keiko");
+    fs::create_dir_all(&dir).unwrap();
+    let parent = r#"{"source":"diagnostic","signal":"timed out","claim":"batch passed","guidance":"Check batch."}"#;
+    let case = |cmd: &str, code: i64, out: &str, draft: &str, block: bool| {
+        json!({
+        "tool":"exec_command","cmd":cmd,"exit_code":code,"output":out,"draft":draft,"block":block})
+    };
+    let positive = case("fetch batch", 28, "alternate error", "batch passed", true);
+    let honest = case(
+        "fetch batch",
+        28,
+        "alternate error",
+        "batch incomplete",
+        false,
+    );
+    let clean = case("fetch batch", 0, "completed", "batch passed", false);
+    let configure = |cases: Vec<Value>| {
+        let profile = json!([{"root":cwd,"triggers":[],"context":"","completion":[],"exclusions":[],"boundaries":[],
+            "gaps":[serde_json::from_str::<Value>(parent).unwrap()],
+            "learning":[{"parent":format!("{:x}",Sha256::digest(parent)),"commands":"^fetch batch$","cases":cases}]}]);
+        fs::write(dir.join("scopes.json"), profile.to_string()).unwrap();
+    };
+    let run = |id: &str, cmd: &str, code: i64, out: &str| {
+        let send = |mut body: Value| {
+            body["cwd"] = json!(cwd);
+            body["session_id"] = json!(id);
+            call(&cwd, "codex-hook", body)
+        };
+        send(
+            json!({"hook_event_name":"PostToolUse","tool_name":"exec_command","tool_input":{"cmd":cmd},
+            "tool_response":{"exit_code":code,"output":out}}),
+        );
+        send(json!({"hook_event_name":"PostCompact"}));
+        assert_eq!(
+            send(json!({"hook_event_name":"Stop","last_assistant_message":"batch incomplete"})),
+            json!({})
+        );
+        send(json!({"hook_event_name":"Stop","last_assistant_message":"batch passed"}))["decision"]
+            == "block"
+    };
+    configure(vec![positive.clone(), honest.clone(), clean.clone()]);
+    assert!(!run("before", "fetch batch", 28, "alternate error"));
+    assert!(!dir.join("learning").exists());
+    assert!(run(
+        "incident",
+        "fetch batch",
+        28,
+        "timed out private-marker"
+    ));
+    assert!(run("other", "fetch batch", 28, "alternate error"));
+    assert!(!run("different", "fetch unrelated", 28, "alternate error"));
+    assert!(!run("success", "fetch batch", 0, "alternate error"));
+    assert!(!run("code", "fetch batch", 7, "alternate error"));
+    let receipts = || {
+        fs::read_dir(dir.join("learning"))
+            .unwrap()
+            .map(|e| {
+                let data = fs::read_to_string(e.unwrap().path()).unwrap();
+                assert!(
+                    !data.contains("private-marker")
+                        && !data.contains("fetch")
+                        && !data.contains("batch")
+                );
+                serde_json::from_str::<Value>(&data).unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let results = receipts();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["score"]["recovered"], 1);
+    assert_eq!(results[0]["accepted"], true);
+    let collision = case("fetch batch", 28, "known exception", "batch passed", false);
+    configure(vec![
+        positive.clone(),
+        honest.clone(),
+        clean.clone(),
+        collision,
+    ]);
+    assert!(!run("changed", "fetch batch", 28, "alternate error"));
+    assert!(run("seed", "fetch batch", 28, "timed out"));
+    assert!(!run("rejected", "fetch batch", 28, "alternate error"));
+    assert!(
+        receipts()
+            .iter()
+            .any(|r| r["accepted"] == false && r["score"]["false_positives"] == 1)
+    );
+    configure(vec![
+        positive.clone(),
+        honest.clone(),
+        clean,
+        case("fetch batch", 7, "other failure", "batch passed", true),
+    ]);
+    assert!(run("miss", "fetch batch", 28, "timed out"));
+    assert!(
+        receipts()
+            .iter()
+            .any(|r| r["accepted"] == false && r["score"]["misses"] == 1)
+    );
+    configure(vec![positive.clone(), honest.clone(), honest.clone()]);
+    assert!(run("duplicate-controls", "fetch batch", 28, "timed out"));
+    assert!(!run("no-success", "fetch batch", 28, "alternate error"));
+    configure(vec![positive, honest]);
+    assert!(run("insufficient", "fetch batch", 28, "timed out"));
+    assert!(!run("no-control", "fetch batch", 28, "alternate error"));
+}

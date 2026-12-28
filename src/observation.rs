@@ -27,6 +27,39 @@ impl<'a> Observation<'a> {
         }
     }
 
+    pub fn signature(tool: &str, cmd: &str, code: i64) -> Option<String> {
+        if !(1..=255).contains(&code)
+            || !matches!(tool, "Bash" | "exec_command" | "shell_command")
+            || cmd.contains([';', '|', '&', '\n', '$', '\u{60}', '(', ')', '<', '>'])
+        {
+            return None;
+        }
+        let program = cmd.split_whitespace().next()?;
+        if program.is_empty()
+            || !program
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_./-".contains(&c))
+        {
+            return None;
+        }
+        Some(crate::trace::digest(
+            &serde_json::to_vec(&(tool, program, code)).ok()?,
+        ))
+    }
+
+    pub fn failure_key(&self, commands: &regex::Regex) -> Option<String> {
+        if self.inspection() || self.result["success"] == true || self.result["isError"] == false {
+            return None;
+        }
+        let cmd = self.request["cmd"]
+            .as_str()
+            .or_else(|| self.request["command"].as_str())?;
+        if !commands.is_match(cmd) {
+            return None;
+        }
+        Self::signature(self.tool, cmd, self.result["exit_code"].as_i64()?)
+    }
+
     fn inspection(&self) -> bool {
         match self.tool {
             "Read" | "Grep" | "read_file" | "search_files" | "file_search" => return true,

@@ -5,6 +5,7 @@ mod agy_hook;
 mod codex;
 mod correction;
 mod freshness;
+mod learning;
 mod observation;
 mod report;
 mod review;
