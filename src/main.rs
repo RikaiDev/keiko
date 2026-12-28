@@ -3,6 +3,7 @@ mod agy;
 mod agy_hook;
 mod codex;
 mod correction;
+mod observation;
 mod report;
 mod review;
 mod rules;

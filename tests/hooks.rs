@@ -244,3 +244,106 @@ fn gap_sources_separate_requests_from_observations() {
         assert_eq!(stop["decision"] == "block", blocked, "stop {i}");
     }
 }
+
+#[test]
+fn diagnostic_source_separates_reference_text_from_runtime_errors() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".local/state/keiko");
+    fs::create_dir_all(&dir).unwrap();
+    let cwd = home.path().canonicalize().unwrap();
+    let profile = json!([{"root":cwd,"triggers":[],"context":"","completion":[],"exclusions":[],"boundaries":[],
+        "gaps":[{"source":"diagnostic","signal":"timed out","claim":"passed","guidance":"Check the run."},
+                {"source":"output","signal":"reference","claim":"current","guidance":"Check freshness."}]}]);
+    fs::write(dir.join("scopes.json"), profile.to_string()).unwrap();
+    for (i, (tool, cmd, result, blocked)) in [
+        ("Read", "", json!("timed out"), false),
+        (
+            "exec_command",
+            "run",
+            json!({"exit_code":0,"output":"timed out"}),
+            false,
+        ),
+        (
+            "exec_command",
+            "run",
+            json!({"exit_code":0,"stderr":"timed out"}),
+            true,
+        ),
+        (
+            "exec_command",
+            "run",
+            json!({"exit_code":124,"output":"timed out"}),
+            true,
+        ),
+        ("Grep", "", json!({"error":"timed out"}), true),
+        (
+            "exec_command",
+            "cat manual",
+            json!({"output":"timed out"}),
+            false,
+        ),
+        (
+            "exec_command",
+            "rtk rg timeout src",
+            json!("timed out"),
+            false,
+        ),
+        (
+            "exec_command",
+            "/bin/cat manual",
+            json!({"stderr":"timed out"}),
+            true,
+        ),
+        (
+            "exec_command",
+            "cat manual && run",
+            json!({"output":"timed out"}),
+            true,
+        ),
+        ("exec_command", "run", json!({"output":"timed out"}), true),
+        (
+            "exec_command",
+            "run",
+            json!({"cmd":"timed out","output":"ok"}),
+            false,
+        ),
+        (
+            "exec_command",
+            "run",
+            json!({"exit_code":1,"stdout":"timed out"}),
+            true,
+        ),
+        (
+            "exec_command",
+            "run",
+            json!({"exit_code":0,"stdout":"timed out"}),
+            false,
+        ),
+        (
+            "read_file",
+            "",
+            json!({"success":false,"message":"timed out"}),
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hook = |mut event: Value| {
+            event["session_id"] = json!(i.to_string());
+            event["cwd"] = json!(cwd);
+            call(home.path(), "codex-hook", event)
+        };
+        hook(
+            json!({"hook_event_name":"PostToolUse","tool_name":tool,"tool_input":{"cmd":cmd},"tool_response":result}),
+        );
+        hook(json!({"hook_event_name":"PostCompact"}));
+        hook(
+            json!({"hook_event_name":"PostToolUse","tool_name":"Read","tool_response":"reference"}),
+        );
+        for (draft, expected) in [("passed", blocked), ("current", true), ("pending", false)] {
+            let reply = hook(json!({"hook_event_name":"Stop","last_assistant_message":draft}));
+            assert_eq!(reply["decision"] == "block", expected, "case {i}: {draft}");
+        }
+    }
+}

@@ -31,6 +31,7 @@ pub struct Gap {
 enum SignalSource {
     Input,
     Output,
+    Diagnostic,
     #[default]
     Either,
 }
@@ -42,12 +43,15 @@ impl SignalSource {
 }
 
 impl Gap {
-    pub fn observed(&self, input: &str, output: &str) -> anyhow::Result<bool> {
+    pub fn observed(&self, evidence: &crate::observation::Observation<'_>) -> anyhow::Result<bool> {
         let pattern = Self::pattern(&self.signal)?;
         Ok(match self.source {
-            SignalSource::Input => pattern.is_match(input),
-            SignalSource::Output => pattern.is_match(output),
-            SignalSource::Either => pattern.is_match(input) || pattern.is_match(output),
+            SignalSource::Input => pattern.is_match(&evidence.input),
+            SignalSource::Output => pattern.is_match(&evidence.output),
+            SignalSource::Diagnostic => evidence.diagnostic_matches(&pattern),
+            SignalSource::Either => {
+                pattern.is_match(&evidence.input) || pattern.is_match(&evidence.output)
+            }
         })
     }
 

@@ -89,21 +89,17 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
             state.pending = state.active || !state.gaps.is_empty();
         }
         "PostToolUse" => {
-            let input = event["tool_input"].to_string();
-            if !state.active && scope.relevant(&input) {
+            let observation = crate::observation::Observation::new(
+                string(event, "tool_name"),
+                &event["tool_input"],
+                &event["tool_response"],
+            );
+            if !state.active && scope.relevant(&observation.input) {
                 state.active = true;
                 state.pending = true;
             }
-            let response = &event["tool_response"];
-            let encoded;
-            let output = if let Some(s) = response.as_str() {
-                s
-            } else {
-                encoded = response.to_string();
-                &encoded
-            };
             for (key, g) in &rules {
-                let observed = !state.gaps.contains(key) && g.observed(&input, output)?;
+                let observed = !state.gaps.contains(key) && g.observed(&observation)?;
                 if observed {
                     state.gaps.insert(key.clone());
                 }
