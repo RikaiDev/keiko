@@ -185,17 +185,20 @@ pub fn handle(event: Value) -> Result<Value> {
     let draft = string(&event, "last_assistant_message");
     let (mut reply, scope) = route(&event, kind, draft)?;
     let practice = crate::practice::event(&event, kind)?;
-    if kind != "Stop"
-        && let Some(note) = &practice
-    {
-        let previous = reply["hookSpecificOutput"]["additionalContext"]
-            .as_str()
-            .unwrap_or("");
-        let context = if previous.is_empty() {
-            note.clone()
-        } else {
-            format!("{previous}\n{note}")
-        };
+    let discover = matches!(kind, "UserPromptSubmit" | "PostCompact")
+        || kind == "PostToolUse"
+            && matches!(string(&event, "tool_name"), "apply_patch" | "ApplyPatch");
+    let cwd = Path::new(string(&event, "cwd"));
+    let candidates = (discover && cwd.is_absolute() && !string(&event, "session_id").is_empty())
+        .then(|| crate::discovery::guidance(cwd))
+        .flatten();
+    if kind != "Stop" && (practice.is_some() || candidates.is_some()) {
+        let previous = reply["hookSpecificOutput"]["additionalContext"].as_str();
+        let context = [previous, practice.as_deref(), candidates.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n");
         reply = json!({"hookSpecificOutput":{"hookEventName":kind,"additionalContext":context}});
     }
     if kind != "Stop" || draft.trim().is_empty() {

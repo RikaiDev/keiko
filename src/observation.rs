@@ -158,19 +158,10 @@ fn check_outcome(tool: &str, cmd: &str, result: &Value) -> Option<(bool, Option<
     .rsplit('/')
     .next()
     .unwrap_or("");
-    let check = |s: &str| {
-        matches!(
-            s,
-            "check"
-                | "lint"
-                | "verify"
-                | "audit"
-                | "clippy"
-                | "quality"
-                | "test"
-                | "validate"
-                | "gate"
-        )
+    let check = |s: &str| crate::discovery::CHECKS.contains(&s);
+    let subcommand = match (exe, words.next()) {
+        ("npm" | "pnpm" | "yarn", Some("run")) => words.next(),
+        (_, sub) => sub,
     };
     if result.get("violations").is_none()
         && !((check(exe) && exe != "test")
@@ -188,7 +179,7 @@ fn check_outcome(tool: &str, cmd: &str, result: &Value) -> Option<(bool, Option<
                     | "ruff"
                     | "biome"
                     | "design-evidence"
-            ) && check(words.next().unwrap_or("")))
+            ) && check(subcommand.unwrap_or("")))
     {
         return None;
     }

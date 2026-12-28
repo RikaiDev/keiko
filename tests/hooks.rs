@@ -887,3 +887,50 @@ fn native_sarif_findings_survive_followups_and_require_matching_recovery() {
     post(cmd, json!(clean.to_string()));
     assert_eq!(stop()["decision"], "block");
 }
+
+#[test]
+fn discover_local_checks_before_execution_without_trusting_recipes() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let hook = |kind: &str, tool: &str| {
+        call(
+            home.path(),
+            "codex-hook",
+            json!({
+                "cwd":root, "session_id":"fresh", "hook_event_name":kind, "tool_name":tool
+            }),
+        )
+    };
+    assert_eq!(hook("UserPromptSubmit", ""), json!({}));
+    let sentinel = root.join("executed");
+    fs::write(root.join("Makefile"),format!("X := $(shell touch {})\n.PHONY: quality\nquality: build\n\tprivate-marker\ncheck := bad\n# test:\n",sentinel.display())).unwrap();
+    let prompt = hook("UserPromptSubmit", "").to_string();
+    assert!(prompt.contains("make quality"));
+    assert!(!prompt.contains("make test") && !prompt.contains("make check"));
+    assert!(!sentinel.exists());
+    fs::write(root.join("Makefile"), "verify:\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"lint":"private-marker","test":false,"deploy":"private-marker"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("pyproject.toml"), "[tool.ruff.lint]\n").unwrap();
+    let compact = hook("PostCompact", "").to_string();
+    assert!(compact.contains("make verify") && !compact.contains("make quality"));
+    assert!(compact.contains("lint") && !compact.contains("deploy"));
+    assert!(compact.contains("ruff check --output-format=sarif"));
+    assert!(
+        hook("PostToolUse", "apply_patch")
+            .to_string()
+            .contains("make verify")
+    );
+    assert_eq!(hook("PostToolUse", "Bash"), json!({}));
+    assert!(!home.path().join(".local/state/keiko/practice").exists());
+    fs::write(root.join("package.json"), "{").unwrap();
+    fs::write(root.join("pyproject.toml"), "[tool.ruff]\n".repeat(25000)).unwrap();
+    fs::rename(root.join("Makefile"), home.path().join("external")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(home.path().join("external"), root.join("Makefile")).unwrap();
+    assert_eq!(hook("UserPromptSubmit", ""), json!({}));
+}

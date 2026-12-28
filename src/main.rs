@@ -4,6 +4,7 @@ mod agy;
 mod agy_hook;
 mod codex;
 mod correction;
+mod discovery;
 mod freshness;
 mod learning;
 mod observation;
