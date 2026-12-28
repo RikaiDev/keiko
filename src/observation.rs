@@ -114,8 +114,31 @@ impl<'a> Observation<'a> {
     }
 }
 
-// Only structured process results can create or resolve obligations.
-pub fn check_outcome(tool: &str, cmd: &str, result: &Value) -> Option<(bool, Option<u64>)> {
+pub struct Check<'a> {
+    pub failed: bool,
+    pub count: Option<u64>,
+    pub channel: &'a str,
+}
+
+impl<'a> Check<'a> {
+    pub fn read(tool: &'a str, cmd: &str, result: &Value) -> Option<Self> {
+        if let Some(output) = result.as_str() {
+            return Some(Self {
+                failed: sarif_findings(tool, cmd, output)?,
+                count: None,
+                channel: "Bash:sarif",
+            });
+        }
+        let (failed, count) = check_outcome(tool, cmd, result)?;
+        Some(Self {
+            failed,
+            count,
+            channel: tool,
+        })
+    }
+}
+
+fn check_outcome(tool: &str, cmd: &str, result: &Value) -> Option<(bool, Option<u64>)> {
     let code = result["exit_code"]
         .as_i64()
         .filter(|v| (0..=255).contains(v))?;
@@ -179,4 +202,42 @@ pub fn check_outcome(tool: &str, cmd: &str, result: &Value) -> Option<(bool, Opt
         None => None,
     };
     Some((code != 0 || violations.is_some_and(|n| n > 0), violations))
+}
+
+// Codex unified exec supplies only rendered stdout/stderr to PostToolUse.
+// A complete report can challenge a draft, never attest a process exit.
+fn sarif_findings(tool: &str, cmd: &str, output: &str) -> Option<bool> {
+    if tool != "Bash" || output.len() > 1024 * 1024 {
+        return None;
+    }
+    Observation::signature(tool, cmd, 1)?;
+    let mut args = cmd.split_whitespace();
+    let program = args.next()?.rsplit('/').next()?;
+    if !args.any(|arg| arg == "--output-format=sarif") {
+        return None;
+    }
+    let report: Value = serde_json::from_str(output).ok()?;
+    let [run] = report["runs"].as_array()?.as_slice() else {
+        return None;
+    };
+    if report["version"] != "2.1.0" || run["tool"]["driver"]["name"] != program {
+        return None;
+    }
+    if let Some(invocations) = run.get("invocations") {
+        for invocation in invocations.as_array()? {
+            if invocation["executionSuccessful"] != true {
+                return None;
+            }
+        }
+    }
+    let results = run["results"].as_array()?;
+    for result in results {
+        if result["ruleId"].as_str()?.trim().is_empty()
+            || result["message"]["text"].as_str()?.trim().is_empty()
+            || !matches!(result["level"].as_str()?, "error" | "warning")
+        {
+            return None;
+        }
+    }
+    Some(!results.is_empty())
 }

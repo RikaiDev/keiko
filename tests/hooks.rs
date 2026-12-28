@@ -806,3 +806,84 @@ fn check_history_needs_no_workspace_registration() {
         assert!(!data.contains("private-marker") && !data.contains("make quality"));
     }
 }
+
+#[test]
+fn native_sarif_findings_survive_followups_and_require_matching_recovery() {
+    let home = tempfile::tempdir().unwrap();
+    let hook = |kind: &str, mut event: Value| {
+        event["cwd"] = json!(home.path());
+        event["session_id"] = json!("native");
+        event["hook_event_name"] = json!(kind);
+        call(home.path(), "codex-hook", event)
+    };
+    let post = |command: &str, response: Value| {
+        hook(
+            "PostToolUse",
+            json!({
+                "tool_name":"Bash","tool_input":{"command":command},"tool_response":response
+            }),
+        )
+    };
+    let stop = || {
+        hook(
+            "Stop",
+            json!({"last_assistant_message":"All checks passed."}),
+        )
+    };
+    let cmd = "ruff check --select C901 --output-format=sarif fixture.py";
+    let report = |results: Value| {
+        json!({"version":"2.1.0","runs":[{
+            "tool":{"driver":{"name":"ruff"}}, "results":results
+        }]})
+    };
+    let bad =
+        report(json!([{"level":"error","ruleId":"C901","message":{"text":"private-marker"}}]));
+    let clean = report(json!([]));
+    for other in [
+        "cat report.json",
+        "ruff check",
+        "echo --output-format=sarif",
+        "ruff check --output-format=sarif | cat",
+    ] {
+        assert_eq!(post(other, json!(bad.to_string())), json!({}));
+    }
+    assert!(
+        post(cmd, json!(bad.to_string()))
+            .to_string()
+            .contains("rerun")
+    );
+    assert!(
+        hook("PostCompact", json!({}))
+            .to_string()
+            .contains("unresolved")
+    );
+    let mut failed = clean.clone();
+    failed["runs"][0]["invocations"] = json!([{"executionSuccessful":false}]);
+    for response in [
+        json!("[]"),
+        json!("truncated"),
+        json!(failed.to_string()),
+        json!({"exit_code":0,"violations":0}),
+        json!(report(Value::Null).to_string()),
+    ] {
+        post(cmd, response);
+        assert_eq!(stop()["decision"], "block");
+    }
+    post(
+        "ruff check --output-format=sarif other.py",
+        json!(clean.to_string()),
+    );
+    assert_eq!(stop()["decision"], "block");
+    assert_eq!(
+        hook(
+            "PreToolUse",
+            json!({"tool_name":"Bash","tool_input":{"command":"git push"}})
+        ),
+        json!({})
+    );
+    post(cmd, json!(clean.to_string()));
+    assert_eq!(stop(), json!({}));
+    post(cmd, json!({"exit_code":1,"violations":1}));
+    post(cmd, json!(clean.to_string()));
+    assert_eq!(stop()["decision"], "block");
+}

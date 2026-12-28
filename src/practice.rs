@@ -51,21 +51,22 @@ fn apply(
     ledger: &mut Ledger,
     root: &Path,
     owner: &str,
-    tool: &str,
     cmd: &str,
-    result: &Value,
+    outcome: crate::observation::Check<'_>,
 ) -> Result<Option<String>> {
-    let Some((failed, count)) = crate::observation::check_outcome(tool, cmd, result) else {
-        return Ok(None);
-    };
+    let crate::observation::Check {
+        failed,
+        count,
+        channel,
+    } = outcome;
     let file = root.join(cmd.split_whitespace().next_back().unwrap_or(""));
     let target = file
         .canonicalize()
         .ok()
         .filter(|p| p.starts_with(root) && p.is_file() && p == &file);
     // Keep open checks session-local. Reuse only recovered artifact checks.
-    let pending = trace::digest(&serde_json::to_vec(&(owner, tool, cmd))?);
-    let settled = trace::digest(&serde_json::to_vec(&(tool, cmd))?);
+    let pending = trace::digest(&serde_json::to_vec(&(owner, channel, cmd))?);
+    let settled = trace::digest(&serde_json::to_vec(&(channel, cmd))?);
     let prior = ledger.get(&pending).or_else(|| ledger.get(&settled));
     if !failed && prior.is_none_or(|r| r.counted && count.is_none()) {
         return Ok(None);
@@ -142,10 +143,11 @@ pub fn event(event: &Value, kind: &str) -> Result<Option<String>> {
         field("agent_id"),
     ))?);
     if kind == "PostToolUse" {
-        let result = &event["tool_response"];
-        if !result["exit_code"].is_i64() || cmd.is_empty() {
+        let Some(outcome) =
+            crate::observation::Check::read(field("tool_name"), cmd, &event["tool_response"])
+        else {
             return Ok(None);
-        }
+        };
         fs::create_dir_all(&directory)?;
         let lock = fs::File::create(directory.join("update.lock"))?;
         lock.lock()?;
@@ -155,7 +157,7 @@ pub fn event(event: &Value, kind: &str) -> Result<Option<String>> {
             Ledger::new()
         };
         let before = serde_json::to_vec(&ledger)?;
-        let notice = apply(&mut ledger, &root, &owner, field("tool_name"), cmd, result)?;
+        let notice = apply(&mut ledger, &root, &owner, cmd, outcome)?;
         let after = serde_json::to_vec(&ledger)?;
         if before != after {
             let mut tmp = tempfile::NamedTempFile::new_in(directory)?;
