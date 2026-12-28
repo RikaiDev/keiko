@@ -2,6 +2,7 @@ mod action_guard;
 mod agent;
 mod agy;
 mod agy_hook;
+mod automatic;
 mod codex;
 mod correction;
 mod discovery;
@@ -36,6 +37,8 @@ struct Cli {
 enum Action {
     /// Handle native Codex context and report events.
     CodexHook,
+    #[command(hide = true)]
+    WorkspaceProbe,
     /// Recheck a topic through its operator-pinned collector.
     RefreshEvidence { topic: String },
     /// Read one host-neutral keiko.review.v1 request from stdin.
@@ -102,6 +105,10 @@ fn read_event<T: serde::de::DeserializeOwned>() -> Result<T> {
 fn run(action: Action) -> Result<Value> {
     match action {
         Action::RefreshEvidence { topic } => freshness::refresh(&topic),
+        Action::WorkspaceProbe => {
+            let root = std::env::current_dir()?;
+            rules::Rules::load(&root)?.probe(&root)
+        }
         Action::CodexHook => codex::handle(read_event()?),
         Action::Review => Ok(serde_json::to_value(review::decide(read_event()?)?)?),
         Action::AgyHook => agy_hook::handle(read_event()?),

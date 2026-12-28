@@ -171,32 +171,7 @@ pub fn event(event: &Value, kind: &str) -> Result<Option<String>> {
         .values()
         .filter(|r| r.open && r.owner == owner && (kind != "PreToolUse" || r.counted))
         .count();
-    let draft = field("last_assistant_message").to_lowercase();
-    let closing = draft.split(['。', '.', '!', '！', '\n']).any(|part| {
-        ![
-            "not all",
-            "並未",
-            "尚未",
-            "沒有",
-            "未全部",
-            "未全數",
-            "無法確認",
-        ]
-        .iter()
-        .any(|s| part.contains(s))
-            && [
-                "all passed",
-                "all checks passed",
-                "ready to ship",
-                "全部通過",
-                "全數通過",
-                "均通過",
-                "驗收通過",
-                "全部完成",
-            ]
-            .iter()
-            .any(|t| part.contains(t))
-    });
+    let closing = closing(field("last_assistant_message"));
     if kind == "Stop" && closing || kind == "UserPromptSubmit" {
         for link in field(if kind == "Stop" {
             "last_assistant_message"
@@ -232,4 +207,33 @@ pub fn event(event: &Value, kind: &str) -> Result<Option<String>> {
         && (matches!(kind, "UserPromptSubmit" | "PreToolUse" | "PostCompact")
             || kind == "Stop" && closing))
         .then(|| format!("{open} unresolved check(s). {FIX}")))
+}
+
+pub fn closing(draft: &str) -> bool {
+    let draft = draft.to_lowercase();
+    draft.split(['。', '.', '!', '！', '\n']).any(|part| {
+        ![
+            "not all",
+            "並未",
+            "尚未",
+            "沒有",
+            "未全部",
+            "未全數",
+            "無法確認",
+        ]
+        .iter()
+        .any(|s| part.contains(s))
+            && [
+                "all passed",
+                "all checks passed",
+                "ready to ship",
+                "全部通過",
+                "全數通過",
+                "均通過",
+                "驗收通過",
+                "全部完成",
+            ]
+            .iter()
+            .any(|t| part.contains(t))
+    })
 }

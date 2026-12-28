@@ -290,6 +290,18 @@ impl Rules {
         Ok(count)
     }
 
+    pub fn probe(&self, root: &Path) -> Result<Value> {
+        let digest = self.digest()?;
+        let count: usize = self.workspaces().map(|w| w.checks.len()).sum();
+        let state = if self.enforce(root, None).is_ok() {
+            "completed"
+        } else {
+            "failed"
+        };
+        Self::load(root)?.reviewed_digest(Some(&digest))?;
+        Ok(json!({"state":state, "checks":count, "policy_digest":digest}))
+    }
+
     pub fn check(
         &self,
         root: &Path,

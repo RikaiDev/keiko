@@ -934,3 +934,54 @@ fn discover_local_checks_before_execution_without_trusting_recipes() {
     std::os::unix::fs::symlink(home.path().join("external"), root.join("Makefile")).unwrap();
     assert_eq!(hook("UserPromptSubmit", ""), json!({}));
 }
+
+#[test]
+fn automatic_workspace_checks_recheck_repairs_and_resist_policy_loss() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    let rules = root.join(".keiko/rules");
+    fs::create_dir_all(&rules).unwrap();
+    let policy = rules.join("quality.json");
+    let source = json!({
+        "checks":[{"kind":"require_file","path":"private-marker"}],
+        "tools":[{"tool":"run_command","argv":["/usr/bin/touch","executed"]}]
+    })
+    .to_string();
+    fs::write(&policy, &source).unwrap();
+    fs::write(root.join("Makefile"), "quality:\n\ttouch executed\n").unwrap();
+    let event = |kind: &str, draft: &str| {
+        call(
+            home.path(),
+            "codex-hook",
+            json!({
+                "cwd":root,"session_id":"auto","hook_event_name":kind,
+                "tool_name":"apply_patch","last_assistant_message":draft
+            }),
+        )
+    };
+    let stop = || event("Stop", "All checks passed.");
+    let prompt = event("UserPromptSubmit", "").to_string();
+    assert!(prompt.contains("make quality") && prompt.contains("keiko check"));
+    assert_eq!(stop()["decision"], "block");
+    assert_eq!(event("Stop", "One workspace check failed."), json!({}));
+    let required = root.join("private-marker");
+    fs::write(&required, "ok").unwrap();
+    assert!(
+        event("PostToolUse", "")
+            .to_string()
+            .contains("1 workspace check")
+    );
+    assert_eq!(stop(), json!({}));
+    fs::remove_file(&required).unwrap();
+    assert_eq!(stop()["decision"], "block");
+    fs::write(&policy, source.replace("private-marker", "Makefile")).unwrap();
+    assert_eq!(stop()["decision"], "block");
+    fs::remove_file(&policy).unwrap();
+    assert_eq!(stop()["decision"], "block");
+    fs::write(&policy, "{").unwrap();
+    assert!(stop()["reason"].as_str().unwrap().contains("incomplete"));
+    fs::write(&policy, source).unwrap();
+    fs::write(&required, "ok").unwrap();
+    assert_eq!(stop(), json!({}));
+    assert!(!root.join("executed").exists());
+}

@@ -189,16 +189,26 @@ pub fn handle(event: Value) -> Result<Value> {
         || kind == "PostToolUse"
             && matches!(string(&event, "tool_name"), "apply_patch" | "ApplyPatch");
     let cwd = Path::new(string(&event, "cwd"));
-    let candidates = (discover && cwd.is_absolute() && !string(&event, "session_id").is_empty())
+    let valid = cwd.is_absolute() && !string(&event, "session_id").is_empty();
+    let closing = kind == "Stop" && crate::practice::closing(draft);
+    let automatic = (valid && (discover || closing))
+        .then(|| crate::automatic::notice(cwd, &event, closing))
+        .flatten();
+    let candidates = (discover && valid)
         .then(|| crate::discovery::guidance(cwd))
         .flatten();
-    if kind != "Stop" && (practice.is_some() || candidates.is_some()) {
+    if kind != "Stop" && (practice.is_some() || candidates.is_some() || automatic.is_some()) {
         let previous = reply["hookSpecificOutput"]["additionalContext"].as_str();
-        let context = [previous, practice.as_deref(), candidates.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n");
+        let context = [
+            previous,
+            practice.as_deref(),
+            automatic.as_deref(),
+            candidates.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
         reply = json!({"hookSpecificOutput":{"hookEventName":kind,"additionalContext":context}});
     }
     if kind != "Stop" || draft.trim().is_empty() {
@@ -209,7 +219,7 @@ pub fn handle(event: Value) -> Result<Value> {
         draft: draft.into(),
         previous: None,
     })?;
-    let mut reasons: Vec<String> = practice.into_iter().collect();
+    let mut reasons: Vec<String> = practice.into_iter().chain(automatic).collect();
     if let Some(reason) = scope {
         reasons.push(reason);
     }
