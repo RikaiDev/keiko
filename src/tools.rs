@@ -73,6 +73,9 @@ pub fn dispatch_until(
                 deadline.is_none_or(|end| Instant::now() < end),
                 "Session deadline exceeded"
             );
+            if tool != "read_file" {
+                crate::action_guard::check(root, tool, &serde_json::from_slice(&bytes)?)?;
+            }
             record(
                 &mut file,
                 &json!({"decision":"admitted","tool":tool,"request_digest":digest(&bytes),"policy_digest":policy}),

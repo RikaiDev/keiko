@@ -26,6 +26,7 @@ fn fixture() -> (TempDir, String) {
     }
     for argv in [
         vec!["/usr/bin/touch", "marker"],
+        vec!["/bin/rm", "disposable"],
         vec!["/bin/echo", "a b"],
         vec!["/bin/sleep", "8"],
         vec!["/usr/bin/yes"],
@@ -65,6 +66,7 @@ fn call(root: &Path, pin: &str, request: Value, code: i32) -> Value {
     let traces = tempdir().unwrap();
     let file = traces.path().join("decision.jsonl");
     let mut child = Command::new(BIN)
+        .env("HOME", root)
         .current_dir(root)
         .args(["tool", "--json", "--expect-policy", pin, "--trace"])
         .arg(&file)
@@ -209,4 +211,87 @@ fn command_budget_stops_a_slow_child() {
         1,
     );
     assert!(result["reason"].as_str().unwrap().contains("five seconds"));
+}
+
+#[test]
+fn evidence_precedes_writes_deploy_and_delete_without_expanding_grants() {
+    let (d, pin) = fixture();
+    let root = d.path().canonicalize().unwrap();
+    let state = root.join(".local/state/keiko");
+    let dir = state.join("evidence/change");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(root.join("disposable"), "kept").unwrap();
+    let profile = json!([{"root":root,"triggers":[],"context":"","completion":[],"exclusions":[],"boundaries":[],
+    "freshness":[{"topic":"change","max_age_seconds":60,"invalidate":"changed","claims":{"approved":"confirmed"},"guidance":"Check change.",
+    "actions":[
+      {"tools":["write_file"],"when":{"/path":"^allowed$"},"values":{"approved":{"/content":"^verified$"}}},
+      {"tools":["run_command"],"when":{"/argv/0":"^/usr/bin/touch$"},"values":{"approved":{"/argv/1":"^marker$"}}},
+      {"tools":["run_command"],"when":{"/argv/0":"^/bin/rm$"},"values":{"approved":{"/argv/1":"^disposable$"}}}
+    ]}]}]);
+    fs::write(state.join("scopes.json"), profile.to_string()).unwrap();
+    let write = json!({"tool":"write_file","path":"allowed","content":"verified"});
+    let deploy = json!({"tool":"run_command","argv":["/usr/bin/touch","marker"]});
+    let delete = json!({"tool":"run_command","argv":["/bin/rm","disposable"]});
+    let denied = || {
+        for request in [&write, &deploy, &delete] {
+            assert!(
+                call(&root, &pin, request.clone(), 2)["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Check change")
+            );
+        }
+        assert!(!root.join("allowed").exists() && !root.join("marker").exists());
+        assert_eq!(fs::read_to_string(root.join("disposable")).unwrap(), "kept");
+    };
+    denied();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    let record = |time: u64, value: &str| {
+        fs::write(
+            dir.join("current.json"),
+            json!({"topic":"change","value":value,"checked_at":time,"revision":"v2"}).to_string(),
+        )
+        .unwrap()
+    };
+    record(now - 61, "approved");
+    denied();
+    record(now, "different");
+    denied();
+    record(now, "approved");
+    fs::write(dir.join("pending"), "").unwrap();
+    denied();
+    fs::remove_file(dir.join("pending")).unwrap();
+    fs::write(
+        dir.join("revoked.json"),
+        json!({"at":now,"revision_hash":null}).to_string(),
+    )
+    .unwrap();
+    denied();
+    record(now, "approved");
+    fs::write(
+        dir.join("revoked.json"),
+        json!({"at":now-2,"revision_hash":null}).to_string(),
+    )
+    .unwrap();
+    call(
+        &root,
+        &pin,
+        json!({"tool":"write_file","path":"allowed","content":"wrong"}),
+        2,
+    );
+    call(
+        &root,
+        &pin,
+        json!({"tool":"write_file","path":"not-granted","content":"verified"}),
+        2,
+    );
+    assert!(!root.join("not-granted").exists());
+    for request in [write, deploy, delete] {
+        call(&root, &pin, request, 0);
+    }
+    assert!(root.join("marker").exists() && !root.join("disposable").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("allowed")).unwrap(),
+        "verified"
+    );
 }

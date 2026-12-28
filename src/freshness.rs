@@ -19,6 +19,8 @@ pub struct Requirement {
     claims: BTreeMap<String, String>,
     guidance: String,
     on_request: Option<String>,
+    #[serde(default)]
+    pub actions: Vec<crate::action_guard::Guard>,
     collector_sha256: Option<String>,
 }
 
@@ -73,9 +75,7 @@ impl Requirement {
             let Some(pattern) = &self.on_request else {
                 return Ok(false);
             };
-            return Ok(
-                Gap::pattern(pattern)?.is_match(prompt) && self.current(home, now()?).is_err()
-            );
+            return Ok(Gap::pattern(pattern)?.is_match(prompt) && self.current_value(home).is_err());
         }
         let dir = self.directory(home)?;
         fs::create_dir_all(&dir)?;
@@ -90,7 +90,8 @@ impl Requirement {
         Ok(true)
     }
 
-    fn current(&self, home: &Path, at: u64) -> Result<String> {
+    pub(crate) fn current_value(&self, home: &Path) -> Result<String> {
+        let at = now()?;
         let dir = self.directory(home)?;
         let path = dir.join("current.json");
         ensure!(
@@ -144,7 +145,7 @@ impl Requirement {
         if matched.is_empty() {
             return Ok(false);
         }
-        let current = self.current(home, now()?);
+        let current = self.current_value(home);
         Ok(matched.len() != 1 || current.as_ref().ok() != Some(matched[0]))
     }
 }

@@ -161,6 +161,21 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
 
 pub fn handle(event: Value) -> Result<Value> {
     let kind = string(&event, "hook_event_name");
+    if kind == "PreToolUse" {
+        let tool = string(&event, "tool_name");
+        let cwd = string(&event, "cwd");
+        let input = &event["tool_input"];
+        let check = if tool.is_empty() || cwd.is_empty() || input.is_null() {
+            Err(anyhow::anyhow!("Missing action context"))
+        } else {
+            crate::action_guard::check(Path::new(cwd), tool, input)
+        };
+        return Ok(match check {
+            Ok(()) => json!({}),
+            Err(reason) => json!({"hookSpecificOutput":{"hookEventName":"PreToolUse",
+                "permissionDecision":"deny","permissionDecisionReason":reason.to_string()}}),
+        });
+    }
     let draft = string(&event, "last_assistant_message");
     let (reply, scope) = route(&event, kind, draft)?;
     if kind != "Stop" || draft.trim().is_empty() {

@@ -115,6 +115,7 @@ and keep a regression test that fails if the guard disappears.
 | Separate inspection content from execution diagnostics | `observation::Observation::diagnostic_matches` and `tests/hooks.rs` |
 | Recheck time-sensitive claims against the current topic revision | `freshness::Requirement` and `tests/hooks.rs` |
 | Request and validate a source refresh without running network operations in hooks | `freshness::refresh`, `Requirement::on_prompt` and `tests/hooks.rs` |
+| Veto protected actions before admission | `action_guard::check`, `tests/tools.rs` and `tests/hooks.rs` |
 | Carry observed gaps across follow-ups and check each completion claim | `codex::route`, `scope::Scope`, `tests/codex.rs` and `tests/hooks.rs` |
 | Share draft review across hosts and limit native retries | `review::decide`, `agy_hook::handle` and `tests/hooks.rs` |
 | Keep correction bounded and learned gates restrictive | `correction::Repair`, `correction::assess` and `tests/report.rs` |

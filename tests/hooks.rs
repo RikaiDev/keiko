@@ -513,3 +513,37 @@ fn refresh_uses_only_the_pinned_source_and_fails_closed() {
     assert!(!dir.join("untrusted").exists());
     assert_eq!(stop("Use beta")["decision"], "block");
 }
+
+#[test]
+fn pre_tool_use_only_vetoes_matching_actions() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().canonicalize().unwrap();
+    let state = cwd.join(".local/state/keiko");
+    let dir = state.join("evidence/change");
+    fs::create_dir_all(&dir).unwrap();
+    let profile = json!([{"root":cwd,"triggers":[],"context":"","completion":[],"exclusions":[],"boundaries":[],
+      "freshness":[{"topic":"change","max_age_seconds":60,"invalidate":"changed","claims":{"a":"alpha","b":"beta"},"guidance":"Check change.",
+      "actions":[{"tools":["exec_command"],"when":{"/cmd":"^deploy "},"values":{"a":{"/cmd":"\\balpha\\b"},"b":{"/cmd":"\\bbeta\\b"}}}]}]}]);
+    fs::write(state.join("scopes.json"), profile.to_string()).unwrap();
+    let before = |cmd: &str| {
+        call(
+            &cwd,
+            "codex-hook",
+            json!({"cwd":cwd,"hook_event_name":"PreToolUse","tool_name":"exec_command","tool_input":{"cmd":cmd}}),
+        )
+    };
+    assert_eq!(before("read alpha"), json!({}));
+    assert_eq!(
+        before("deploy alpha")["hookSpecificOutput"]["permissionDecision"],
+        "deny"
+    );
+    fs::write(dir.join("current.json"),json!({"topic":"change","revision":"v1","value":"a","checked_at":std::time::UNIX_EPOCH.elapsed().unwrap().as_secs()}).to_string()).unwrap();
+    assert_eq!(before("deploy alpha"), json!({}));
+    for cmd in ["deploy beta", "deploy alpha beta", "deploy unknown"] {
+        assert_eq!(
+            before(cmd)["hookSpecificOutput"]["permissionDecision"],
+            "deny"
+        );
+    }
+    assert!(!state.join("sessions").exists());
+}

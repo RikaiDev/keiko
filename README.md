@@ -250,6 +250,10 @@ To request a live check, set `collector_sha256` to the SHA-256 digest of a trust
 
 The collector runs without arguments or inherited environment variables. It has five seconds and 64 KiB of combined output. Return one JSON object with `topic`, `revision` and `value`. Reject ambiguous or incomplete source data inside the collector. Keiko supplies the check time. A failed refresh blocks reuse of the previous receipt until a successful check.
 
+Add `actions` to a freshness requirement to check protected requests before execution. Each action lists exact `tools` names. Its `when` map pairs JSON pointers with case-sensitive regular expressions on string fields. Anchor patterns for exact paths and arguments. Its `values` map assigns a field map to each supported evidence value. Exactly one map must match the request and the current receipt.
+
+Keiko checks `write_file` and `run_command` after policy review and before admission. Register `keiko codex-hook` for PreToolUse to check native tool names and input fields. A matching rule can deny an action but cannot grant permission. Unmatched actions keep their existing controls. Shell patterns cover only the command forms they describe.
+
 ## Publish a checked report with agy
 
 Build Keiko with `cargo build --locked --release`. Run `keiko agy-report` from the reviewed workspace.
