@@ -13,6 +13,8 @@ pub struct Scope {
     pub boundaries: Vec<Boundary>,
     #[serde(default)]
     pub gaps: Vec<Gap>,
+    #[serde(default)]
+    pub freshness: Vec<crate::freshness::Requirement>,
 }
 
 #[derive(Deserialize, serde::Serialize)]

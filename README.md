@@ -240,6 +240,12 @@ Use `diagnostic` for runtime failures. It checks `error` and `stderr` even on a 
 A match prompts a narrower report. Keiko stores routing flags and fingerprints of matching rules per project, session and agent. Compaction, a continuation request and a follow-up naming the active scope retain them. An unrelated prompt or an explicit new task clears them. State the checked boundaries alongside each completion claim. A qualification in a separate sentence cannot cancel that check. Tool text cannot certify a result.
 A missing boundary triggers a request to check the evidence or narrow a completion claim. Mentioning a boundary cannot prove it passed.
 
+A profile can set `freshness` to a list of requirements. Give each requirement a unique `topic` across projects, a positive `max_age_seconds`, an `invalidate` prompt pattern, and fixed `guidance`. Map each supported value to a claim pattern in `claims`.
+
+A trusted operator or collector writes `~/.local/state/keiko/evidence/<topic>/current.json` after checking the source. Record `topic`, `revision`, `value` and `checked_at` in Unix seconds. Replace the receipt atomically. Protect this directory from untrusted writes. Keiko reads the file at Stop and does not poll the source.
+
+A matching correction revokes the current revision across sessions. Recheck the source and provide a different revision with a later check time. Missing, expired or conflicting evidence prompts a narrower report. Tool text cannot refresh a receipt.
+
 ## Publish a checked report with agy
 
 Build Keiko with `cargo build --locked --release`. Run `keiko agy-report` from the reviewed workspace.

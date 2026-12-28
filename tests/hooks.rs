@@ -347,3 +347,79 @@ fn diagnostic_source_separates_reference_text_from_runtime_errors() {
         }
     }
 }
+
+#[test]
+fn changed_requirement_invalidates_other_sessions_and_cannot_be_refreshed_by_text() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".local/state/keiko");
+    let evidence = dir.join("evidence/eligibility");
+    fs::create_dir_all(&evidence).unwrap();
+    let cwd = home.path().canonicalize().unwrap();
+    let profile = json!([{"root":cwd,"triggers":[],"context":"","completion":[],"exclusions":[],"boundaries":[],
+        "freshness":[{"topic":"eligibility","max_age_seconds":60,"invalidate":"eligibility changed",
+            "claims":{"residence":"use residence","registration":"use registration"},"guidance":"Read the revised source."}]}]);
+    fs::write(dir.join("scopes.json"), profile.to_string()).unwrap();
+    let event = |id: &str, mut body: Value| {
+        body["session_id"] = json!(id);
+        body["cwd"] = json!(cwd);
+        call(home.path(), "codex-hook", body)
+    };
+    let blocked = |draft: &str| {
+        event(
+            "b",
+            json!({"hook_event_name":"Stop","last_assistant_message":draft}),
+        )["decision"]
+            == "block"
+    };
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    let write = |revision: &str, value: &str, checked_at: u64| {
+        fs::write(
+            evidence.join("current.json"),
+            json!({"topic":"eligibility","revision":revision,"value":value,"checked_at":checked_at}).to_string(),
+        )
+        .unwrap();
+    };
+    assert!(blocked("Use residence"));
+    assert!(!blocked("Pending confirmation"));
+    write("one", "residence", now - 60);
+    assert!(blocked("Use residence"));
+    write("one", "residence", now + 3600);
+    assert!(blocked("Use residence"));
+    write("one", "residence", now);
+    assert!(!blocked("Use residence"));
+    assert!(blocked("Use registration"));
+    event(
+        "a",
+        json!({"hook_event_name":"UserPromptSubmit","prompt":"deployment changed"}),
+    );
+    assert!(!blocked("Use residence"));
+    let notice = event(
+        "a",
+        json!({"hook_event_name":"UserPromptSubmit","prompt":"eligibility changed"}),
+    );
+    assert!(notice["hookSpecificOutput"]["additionalContext"].is_string());
+    event("b", json!({"hook_event_name":"PostCompact"}));
+    event(
+        "b",
+        json!({"hook_event_name":"PostToolUse","tool_response":{"revision":"two","value":"registration","checked_at":now}}),
+    );
+    assert!(blocked("Use residence"));
+    assert!(blocked("Use registration"));
+    let fence = evidence.join("revoked.json");
+    let v: Value = serde_json::from_slice(&fs::read(&fence).unwrap()).unwrap();
+    assert!(!v.to_string().contains("one"));
+    let revoked_at = v["at"].as_u64().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    assert!(now > revoked_at);
+    write("one", "residence", now);
+    assert!(blocked("Use residence"));
+    write("two", "registration", revoked_at);
+    assert!(blocked("Use registration"));
+    write("two", "registration", now);
+    assert!(!blocked("Use registration"));
+    assert!(blocked("Use residence"));
+    assert!(blocked("Use registration. Use residence"));
+    fs::write(evidence.join("current.json"), "bad receipt").unwrap();
+    assert!(blocked("Use registration"));
+}

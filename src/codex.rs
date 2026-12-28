@@ -47,7 +47,7 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
     let dir = home.join("sessions");
     let path = dir.join(key);
     // Serialize concurrent tool callbacks across the read-modify-rename boundary.
-    let _lock = if !scope.gaps.is_empty() {
+    let _lock = if !scope.gaps.is_empty() || !scope.freshness.is_empty() {
         let lock = fs::File::create(home.join("sessions.lock"))?;
         lock.lock()?;
         Some(lock)
@@ -70,6 +70,11 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
     match kind {
         "UserPromptSubmit" => {
             let prompt = string(event, "prompt");
+            for rule in &scope.freshness {
+                if rule.invalidate(&home, prompt)? {
+                    notices.push(rule.guidance.as_str());
+                }
+            }
             let follow = scope.continues(prompt, state.active);
             if !follow {
                 state.gaps.clear();
@@ -117,6 +122,11 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
             let mut reasons = Vec::new();
             let text = draft.to_lowercase();
             let claims = scope.claims(&text);
+            for rule in &scope.freshness {
+                if rule.needs_review(&home, &claims)? {
+                    reasons.push(rule.guidance.clone());
+                }
+            }
             for (key, g) in &rules {
                 if !state.gaps.contains(key) {
                     continue;
