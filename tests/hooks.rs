@@ -198,3 +198,49 @@ fn scoped_gaps_survive_compaction_without_recording_tool_data() {
         assert!(!data.contains("private-marker") && !data.contains("cache.db"));
     }
 }
+
+#[test]
+fn gap_sources_separate_requests_from_observations() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".local/state/keiko");
+    fs::create_dir_all(&dir).unwrap();
+    let cwd = home.path().canonicalize().unwrap();
+    let profile = json!([{"root":cwd,"triggers":[],"context":"","completion":[],"exclusions":[],"boundaries":[],
+    "gaps":[
+        {"source":"input","signal":"cache[.]db","claim":"latest","guidance":"Check live records."},
+        {"source":"output","signal":"timed out","claim":"passed","guidance":"Report interruption."},
+        {"signal":"legacy","claim":"complete","guidance":"Check legacy evidence."}
+    ]}]);
+    fs::write(dir.join("scopes.json"), profile.to_string()).unwrap();
+    let cases = [
+        (
+            "search timed out",
+            json!({"output":"no matches"}),
+            "passed",
+            false,
+        ),
+        ("run", json!({"output":"timed out"}), "passed", true),
+        ("list files", json!("cache.db"), "latest", false),
+        ("query cache.db", json!("ok"), "latest", true),
+        ("legacy", json!(null), "complete", true),
+        ("run", json!("legacy"), "complete", true),
+        ("search timed out", json!(null), "passed", false),
+    ];
+    for (i, (cmd, result, claim, blocked)) in cases.into_iter().enumerate() {
+        let hook = |mut event: Value| {
+            event["session_id"] = json!(i.to_string());
+            event["cwd"] = json!(cwd);
+            call(home.path(), "codex-hook", event)
+        };
+        let notice = hook(
+            json!({"hook_event_name":"PostToolUse","tool_input":{"cmd":cmd},"tool_response":result}),
+        );
+        assert_eq!(
+            notice["hookSpecificOutput"]["additionalContext"].is_string(),
+            blocked,
+            "notice {i}"
+        );
+        let stop = hook(json!({"hook_event_name":"Stop","last_assistant_message":claim}));
+        assert_eq!(stop["decision"] == "block", blocked, "stop {i}");
+    }
+}

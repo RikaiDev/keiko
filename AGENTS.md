@@ -111,6 +111,7 @@ and keep a regression test that fails if the guard disappears.
 | Require all cases and trusted expectations | `trace::validate`, `Rules::enforce`, `Receipt::passed` |
 | Keep reviewed files and rules unchanged | `keiko protect`, `keiko check --expect-policy` and HTTP preflight and readback |
 | Admit exact tool calls before effects | `tools::dispatch`, `Rules::allow_write`, `Rules::allow_command` and `tests/tools.rs` |
+| Distinguish a tool request from its result | `scope::Gap::observed` and `tests/hooks.rs` |
 | Carry observed gaps across follow-ups and check each completion claim | `codex::route`, `scope::Scope`, `tests/codex.rs` and `tests/hooks.rs` |
 | Share draft review across hosts and limit native retries | `review::decide`, `agy_hook::handle` and `tests/hooks.rs` |
 | Keep correction bounded and learned gates restrictive | `correction::Repair`, `correction::assess` and `tests/report.rs` |

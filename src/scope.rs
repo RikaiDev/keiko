@@ -18,12 +18,39 @@ pub struct Scope {
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gap {
+    // Keep legacy fingerprints stable when a profile omits its source.
+    #[serde(default, skip_serializing_if = "SignalSource::is_either")]
+    source: SignalSource,
     pub signal: String,
     pub claim: String,
     pub guidance: String,
 }
 
+#[derive(Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum SignalSource {
+    Input,
+    Output,
+    #[default]
+    Either,
+}
+
+impl SignalSource {
+    fn is_either(&self) -> bool {
+        matches!(self, Self::Either)
+    }
+}
+
 impl Gap {
+    pub fn observed(&self, input: &str, output: &str) -> anyhow::Result<bool> {
+        let pattern = Self::pattern(&self.signal)?;
+        Ok(match self.source {
+            SignalSource::Input => pattern.is_match(input),
+            SignalSource::Output => pattern.is_match(output),
+            SignalSource::Either => pattern.is_match(input) || pattern.is_match(output),
+        })
+    }
+
     pub fn key(&self) -> anyhow::Result<String> {
         Ok(crate::trace::digest(&serde_json::to_vec(self)?))
     }
@@ -108,5 +135,23 @@ impl Scope {
             }
         }
         missing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Gap;
+
+    #[test]
+    fn legacy_signal_keeps_its_state_key_and_invalid_sources_fail_closed() {
+        let raw = r#"{"signal":"old","claim":"done","guidance":"check"}"#;
+        let gap: Gap = serde_json::from_str(raw).unwrap();
+        assert_eq!(gap.key().unwrap(), crate::trace::digest(raw.as_bytes()));
+        let mut updated = serde_json::to_value(gap).unwrap();
+        updated["source"] = "output".into();
+        let scoped: Gap = serde_json::from_value(updated.clone()).unwrap();
+        assert_ne!(scoped.key().unwrap(), crate::trace::digest(raw.as_bytes()));
+        updated["source"] = "ouptut".into();
+        assert!(serde_json::from_value::<Gap>(updated).is_err());
     }
 }

@@ -103,12 +103,7 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                 &encoded
             };
             for (key, g) in &rules {
-                let observed = if state.gaps.contains(key) {
-                    false
-                } else {
-                    let signal = Gap::pattern(&g.signal)?;
-                    signal.is_match(&input) || signal.is_match(output)
-                };
+                let observed = !state.gaps.contains(key) && g.observed(&input, output)?;
                 if observed {
                     state.gaps.insert(key.clone());
                 }
