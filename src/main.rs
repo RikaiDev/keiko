@@ -6,6 +6,7 @@ mod automatic;
 mod cleanup;
 mod codex;
 mod correction;
+mod delivery;
 mod discovery;
 mod freshness;
 mod learning;

@@ -198,6 +198,11 @@ pub fn handle(event: Value) -> Result<Value> {
     } else {
         None
     };
+    let delivery = if valid && (kind != "Stop" || closing) {
+        crate::delivery::event(&event, kind)?
+    } else {
+        None
+    };
     let automatic = (valid && (discover || closing))
         .then(|| crate::automatic::notice(cwd, &event, closing))
         .flatten();
@@ -205,7 +210,11 @@ pub fn handle(event: Value) -> Result<Value> {
         .then(|| crate::discovery::guidance(cwd))
         .flatten();
     if kind != "Stop"
-        && (practice.is_some() || candidates.is_some() || automatic.is_some() || cleanup.is_some())
+        && (practice.is_some()
+            || candidates.is_some()
+            || automatic.is_some()
+            || cleanup.is_some()
+            || delivery.is_some())
     {
         let previous = reply["hookSpecificOutput"]["additionalContext"].as_str();
         let context = [
@@ -213,6 +222,7 @@ pub fn handle(event: Value) -> Result<Value> {
             practice.as_deref(),
             automatic.as_deref(),
             cleanup.as_deref(),
+            delivery.as_deref(),
             candidates.as_deref(),
         ]
         .into_iter()
@@ -237,6 +247,7 @@ pub fn handle(event: Value) -> Result<Value> {
         .into_iter()
         .chain(automatic)
         .chain(cleanup)
+        .chain(delivery)
         .collect();
     if let Some(reason) = scope {
         reasons.push(reason);

@@ -1151,3 +1151,115 @@ fn a_visual_release_needs_position_specific_evidence_and_native_confirmation() {
     fs::write(dir.join("review.png"), "invalid").unwrap();
     denied(deploy());
 }
+
+#[test]
+fn delivery_requires_independent_readbacks_without_profiles() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let hook = |mut e: Value| {
+        e["cwd"] = json!(root);
+        e["session_id"] = json!(ID);
+        call(&root, "codex-hook", e)
+    };
+    let api = |method: &str, url: &str, body: Value, result: Value| {
+        hook(
+            json!({"hook_event_name":"PostToolUse","tool_name":"http_request","tool_input":{"method":method,"url":url,"json":body},"tool_response":result}),
+        )
+    };
+    let stop = |draft: &str| {
+        hook(json!({"hook_event_name":"Stop","last_assistant_message":draft}))["decision"]
+            == "block"
+    };
+    let patch = |url: &str| {
+        api(
+            "PATCH",
+            url,
+            json!({"field":"private-marker"}),
+            json!({"status":200}),
+        )
+    };
+    let read = |url: &str, value: &str| {
+        api(
+            "GET",
+            url,
+            json!(null),
+            json!({"status":200,"json":{"field":value}}),
+        )
+    };
+    let a = "https://example.invalid/a";
+    let b = "https://example.invalid/b";
+    patch(a);
+    patch(b);
+    read(a, "private-marker");
+    read(b, "previous");
+    assert!(stop("All checks passed."));
+    assert!(!stop("The second change is still unverified."));
+    assert!(hook(json!({"hook_event_name":"PostCompact"}))["systemMessage"].is_string());
+    api(
+        "GET",
+        b,
+        json!(null),
+        json!({"status":503,"json":{"field":"private-marker"}}),
+    );
+    assert!(stop("All checks passed."));
+    read(b, "private-marker");
+    assert!(!stop("All checks passed."));
+    assert!(!root.join(".local/state/keiko/scopes.json").exists());
+}
+
+#[test]
+fn delivery_keeps_omitted_plan_steps_open_without_profiles() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let send = |kind: &str, plan: Value| {
+        call(
+            &root,
+            "codex-hook",
+            json!({"cwd":root,"session_id":ID,
+ "hook_event_name":kind,"tool_name":"update_plan","tool_input":{"plan":plan},
+ "tool_response":{"success":true},"last_assistant_message":"All checks passed."}),
+        )
+    };
+    let partial = json!([{"step":"publish card","status":"completed"},{"step":"private-marker","status":"pending"}]);
+    send("PostToolUse", partial);
+    send(
+        "PostToolUse",
+        json!([{"step":"publish card","status":"completed"}]),
+    );
+    assert_eq!(send("Stop", Value::Null)["decision"], "block");
+    send(
+        "PostToolUse",
+        json!([{"step":"private-marker","status":"completed"}]),
+    );
+    assert_eq!(send("Stop", Value::Null), json!({}));
+}
+
+#[test]
+fn delivery_tracks_direct_shell_readback_and_rejects_failed_gets() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let send = |kind: &str, cmd: &str, code: i32| {
+        call(
+            &root,
+            "codex-hook",
+            json!({"cwd":root,"session_id":ID,"hook_event_name":kind,
+        "tool_name":"exec_command","tool_input":{"cmd":cmd},"prompt":"access expires at 17:30",
+        "tool_response":{"exit_code":code,"output":r#"{"item":4}"#},"last_assistant_message":"All checks passed."}),
+        )
+    };
+    assert!(
+        send("UserPromptSubmit", "", 0)
+            .to_string()
+            .contains("access window")
+    );
+    let get = "curl -fsS https://example.invalid/settings";
+    send(
+        "PostToolUse",
+        r#"curl -fsS -X PATCH --json '{"item":4}' https://example.invalid/settings"#,
+        0,
+    );
+    send("PostToolUse", get, 22);
+    assert_eq!(send("Stop", "", 0)["decision"], "block");
+    send("PostToolUse", get, 0);
+    assert_eq!(send("Stop", "", 0), json!({}));
+}
