@@ -122,6 +122,7 @@ and keep a regression test that fails if the guard disappears.
 | Keep correction bounded and learned gates restrictive | `correction::Repair`, `correction::assess` and `tests/report.rs` |
 | Surface training failures and block incomparable gates | `report::Evidence::evaluate`, `agent::run` and `tests/report.rs` |
 | Require fresh session verification and bounded turns | `agent::run` and `tests/agent.rs` |
+| Verify scratch disposal and replace binaries without backups | `cleanup::event`, `tests/hooks.rs` and `make install-checked` |
 | Recheck workspace rules before broad success claims | `automatic::notice`, `Rules::probe` and `tests/hooks.rs` |
 | Discover check candidates without executing project code | `discovery::guidance` and `tests/hooks.rs` |
 | Keep native SARIF findings separate from process evidence | `observation::Check::read`, `practice::event` and `tests/hooks.rs` |

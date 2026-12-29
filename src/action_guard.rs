@@ -59,6 +59,7 @@ impl Guard {
 }
 
 pub fn check(root: &Path, tool: &str, input: &Value) -> Result<()> {
+    crate::cleanup::check_copy(input)?;
     let home = scope::home()?;
     if !home.join("scopes.json").try_exists()? {
         return Ok(());

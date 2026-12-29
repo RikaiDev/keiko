@@ -3,6 +3,7 @@ mod agent;
 mod agy;
 mod agy_hook;
 mod automatic;
+mod cleanup;
 mod codex;
 mod correction;
 mod discovery;

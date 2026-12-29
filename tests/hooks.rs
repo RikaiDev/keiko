@@ -916,7 +916,9 @@ fn discover_local_checks_before_execution_without_trusting_recipes() {
     )
     .unwrap();
     fs::write(root.join("pyproject.toml"), "[tool.ruff.lint]\n").unwrap();
-    let compact = hook("PostCompact", "").to_string();
+    let output = hook("PostCompact", "");
+    assert_eq!(output.as_object().unwrap().len(), 1);
+    let compact = output["systemMessage"].as_str().unwrap();
     assert!(compact.contains("make verify") && !compact.contains("make quality"));
     assert!(compact.contains("lint") && !compact.contains("deploy"));
     assert!(compact.contains("ruff check --output-format=sarif"));
@@ -984,4 +986,56 @@ fn automatic_workspace_checks_recheck_repairs_and_resist_policy_loss() {
     fs::write(&required, "ok").unwrap();
     assert_eq!(stop(), json!({}));
     assert!(!root.join("executed").exists());
+}
+
+#[test]
+fn verify_owned_scratch_disposal_without_deleting_user_data() {
+    let home = tempfile::tempdir().unwrap();
+    let scratch = tempfile::Builder::new().prefix("tmp.").tempdir().unwrap();
+    let hook = |kind: &str| {
+        call(
+            home.path(),
+            "codex-hook",
+            json!({
+                "session_id":"scratch","cwd":home.path(),"hook_event_name":kind,
+                "tool_name":"Bash","tool_input":{"command":"mktemp -d"},
+                "tool_response":scratch.path(),"last_assistant_message":"Ready to ship"
+            }),
+        )
+    };
+    assert!(
+        hook("PostToolUse")
+            .to_string()
+            .contains("temporary allocation")
+    );
+    assert!(hook("PostCompact")["systemMessage"].is_string());
+    assert_eq!(hook("Stop")["decision"], "block");
+    assert!(scratch.path().exists());
+    fs::remove_dir(scratch.path()).unwrap();
+    assert_eq!(hook("Stop"), json!({}));
+}
+
+#[test]
+fn reject_retained_binary_copies_without_blocking_staging() {
+    let home = tempfile::tempdir().unwrap();
+    let copy = |cmd: &str| {
+        call(
+            home.path(),
+            "codex-hook",
+            json!({
+                "cwd":home.path(),"hook_event_name":"PreToolUse","tool_name":"Bash",
+                "tool_input":{"command":cmd}
+            }),
+        )
+    };
+    for cmd in [
+        "cp -p current prior-binary",
+        "ditto Client.app Client.app.bak",
+    ] {
+        assert_eq!(
+            copy(cmd)["hookSpecificOutput"]["permissionDecision"],
+            "deny"
+        );
+    }
+    assert_eq!(copy("install -m 755 current stage"), json!({}));
 }
