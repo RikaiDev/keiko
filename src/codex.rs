@@ -169,12 +169,14 @@ pub fn handle(event: Value) -> Result<Value> {
         let check = if tool.is_empty() || cwd.is_empty() || input.is_null() {
             Err(anyhow::anyhow!("Missing action context"))
         } else {
-            crate::action_guard::check(Path::new(cwd), tool, input).and_then(|()| {
-                if let Some(reason) = crate::practice::event(&event, kind)? {
-                    anyhow::bail!("{reason}")
-                }
-                Ok(())
-            })
+            crate::action_guard::check_event(Path::new(cwd), tool, input, Some(&event)).and_then(
+                |()| {
+                    if let Some(reason) = crate::practice::event(&event, kind)? {
+                        anyhow::bail!("{reason}")
+                    }
+                    Ok(())
+                },
+            )
         };
         return Ok(match check {
             Ok(()) => json!({}),

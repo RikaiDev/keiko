@@ -125,6 +125,7 @@ and keep a regression test that fails if the guard disappears.
 | Verify scratch disposal and replace binaries without backups | `cleanup::event`, `tests/hooks.rs` and `make install-checked` |
 | Recheck workspace rules before broad success claims | `automatic::notice`, `Rules::probe` and `tests/hooks.rs` |
 | Discover check candidates without executing project code | `discovery::guidance` and `tests/hooks.rs` |
+| Require versioned control evidence and native user review before matched releases | `visual::Review::verify`, `action_guard::check_event` and `tests/hooks.rs` |
 | Keep native SARIF findings separate from process evidence | `observation::Check::read`, `practice::event` and `tests/hooks.rs` |
 | Carry observed violations without prior registration and reject deferral by age | `practice::event`, `review::decide` and `tests/hooks.rs` |
 | Bind corrections to failed evidence | `verify-fix` and `tests/acceptance.rs` |

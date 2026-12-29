@@ -59,6 +59,10 @@ impl Guard {
 }
 
 pub fn check(root: &Path, tool: &str, input: &Value) -> Result<()> {
+    check_event(root, tool, input, None)
+}
+
+pub fn check_event(root: &Path, tool: &str, input: &Value, event: Option<&Value>) -> Result<()> {
     crate::cleanup::check_copy(input)?;
     let home = scope::home()?;
     if !home.join("scopes.json").try_exists()? {
@@ -68,6 +72,23 @@ pub fn check(root: &Path, tool: &str, input: &Value) -> Result<()> {
         return Ok(());
     };
     for rule in &profile.freshness {
+        for cmd in [input["command"].as_str(), input["cmd"].as_str()]
+            .into_iter()
+            .flatten()
+        {
+            rule.check_visual(&home, cmd, event)?;
+        }
+        if let Some(argv) = input["argv"].as_array() {
+            rule.check_visual(
+                &home,
+                &argv
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                event,
+            )?;
+        }
         for action in &rule.actions {
             action.check(rule, &home, tool, input)?;
         }

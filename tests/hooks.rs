@@ -1039,3 +1039,115 @@ fn reject_retained_binary_copies_without_blocking_staging() {
     }
     assert_eq!(copy("install -m 755 current stage"), json!({}));
 }
+
+#[test]
+fn a_visual_release_needs_position_specific_evidence_and_native_confirmation() {
+    use sha2::{Digest, Sha256};
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let state = root.join(".local/state/keiko");
+    let dir = state.join("evidence/form");
+    let sessions = root.join(".codex/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&sessions).unwrap();
+    let log = sessions.join("rollout-review.jsonl");
+    let fields = json!({"address.kind":"residence","address.neighborhood":"present","duration.112-113":"computed:1","date":"first-available","link":"clickable"});
+    let profile = json!([{"root":root,"triggers":[],"completion":[],"context":"","exclusions":[],"boundaries":[],
+        "freshness":[{"topic":"form","max_age_seconds":3600,"invalidate":"source changed","guidance":"Check the form.","claims":{},
+        "visual":{"trigger":"deploy live","preview":"deploy live --preview","release":"^deploy live (?P<candidate>v[0-9]+)$","expected":fields,"question":"Review form","options":["Confirm","Revise"]}}]}]);
+    fs::write(state.join("scopes.json"), profile.to_string()).unwrap();
+    let run = |cmd: &str| {
+        call(
+            &root,
+            "codex-hook",
+            json!({"hook_event_name":"PreToolUse","cwd":root,"tool_name":"Bash","tool_input":{"command":cmd},"session_id":"review","transcript_path":log}),
+        )
+    };
+    let deploy = || run("deploy live v1");
+    let denied = |v: Value| assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert_eq!(run("deploy stage v1"), json!({}));
+    assert_eq!(run("deploy live --preview"), json!({}));
+    denied(run("deploy live --preview; deploy live v1"));
+    denied(deploy());
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    let source = |revision: &str| {
+        fs::write(
+            dir.join("current.json"),
+            json!({"topic":"form","value":"active","revision":revision,"checked_at":now})
+                .to_string(),
+        )
+        .unwrap()
+    };
+    source("one");
+    denied(deploy());
+    let image = |color: u8| {
+        let mut bytes = vec![];
+        {
+            let mut writer = png::Encoder::new(&mut bytes, 320, 240)
+                .write_header()
+                .unwrap();
+            writer.write_image_data(&vec![color; 320 * 240]).unwrap();
+        }
+        fs::write(dir.join("review.png"), &bytes).unwrap();
+        format!("{:x}", Sha256::digest(&bytes))
+    };
+    let digest = image(15);
+    let submit = |map: &Value, digest: &str| {
+        fs::write(
+            dir.join("observed.json"),
+            json!({"revision":"one","candidate":"v1","controls":map,"screenshot_sha256":digest})
+                .to_string(),
+        )
+        .unwrap()
+    };
+    for (key, value) in [
+        ("address.kind", "registration"),
+        ("duration.112-113", "neighborhood"),
+        ("address.neighborhood", "absent"),
+        ("date", "today"),
+        ("link", "plain-text"),
+    ] {
+        let mut wrong = fields.clone();
+        wrong[key] = json!(value);
+        submit(&wrong, &digest);
+        assert!(deploy().to_string().contains("mappings"));
+    }
+    submit(&fields, &digest);
+    let result = deploy();
+    denied(result.clone());
+    let why = result["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap();
+    let question: Value =
+        serde_json::from_str(why.split_once("exact question: ").unwrap().1).unwrap();
+    let reply = |role: &str, answer: &str| {
+        let responses = json!([{"question":question["title"],"answer":answer,"questionItemId":json!(["request_user_input_async","id",0]).to_string()}]);
+        let rows = [
+            json!({"type":"session_meta","payload":{"id":"review"}}),
+            json!({"type":"response_item","payload":{"type":"function_call","status":"completed","name":"request_user_input_async","call_id":"id","arguments":json!({"questions":[question]}).to_string()}}),
+            json!({"type":"response_item","payload":{"type":"message","role":role,"content":[{"type":"input_text","text":format!("<send_user_message_question_reply>{responses}</send_user_message_question_reply>")}]}}),
+        ];
+        fs::write(
+            &log,
+            rows.iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+    };
+    reply("assistant", "Confirm");
+    denied(deploy());
+    reply("user", "Revise");
+    denied(deploy());
+    reply("user", "Confirm");
+    assert_eq!(deploy(), json!({}));
+    denied(run("deploy live v2"));
+    source("two");
+    denied(deploy());
+    source("one");
+    submit(&fields, &image(25));
+    denied(deploy());
+    fs::write(dir.join("review.png"), "invalid").unwrap();
+    denied(deploy());
+}

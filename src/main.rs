@@ -19,6 +19,7 @@ mod scope;
 mod session;
 mod tools;
 mod trace;
+mod visual;
 
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};

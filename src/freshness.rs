@@ -21,6 +21,7 @@ pub struct Requirement {
     on_request: Option<String>,
     #[serde(default)]
     pub actions: Vec<crate::action_guard::Guard>,
+    pub visual: Option<crate::visual::Review>,
     collector_sha256: Option<String>,
 }
 
@@ -75,7 +76,8 @@ impl Requirement {
             let Some(pattern) = &self.on_request else {
                 return Ok(false);
             };
-            return Ok(Gap::pattern(pattern)?.is_match(prompt) && self.current_value(home).is_err());
+            return Ok(Gap::pattern(pattern)?.is_match(prompt)
+                && (self.visual.is_some() || self.current_value(home).is_err()));
         }
         let dir = self.directory(home)?;
         fs::create_dir_all(&dir)?;
@@ -91,6 +93,27 @@ impl Requirement {
     }
 
     pub(crate) fn current_value(&self, home: &Path) -> Result<String> {
+        Ok(self.current(home)?.value)
+    }
+
+    pub fn check_visual(
+        &self,
+        home: &Path,
+        cmd: &str,
+        event: Option<&serde_json::Value>,
+    ) -> Result<()> {
+        if let Some(review) = &self.visual
+            && review.applies(cmd)?
+        {
+            let current = self.current(home).context(self.recheck())?;
+            review
+                .verify(&self.directory(home)?, &current.revision, cmd, event)
+                .map_err(|e| anyhow::anyhow!("{} {e}", self.recheck()))?;
+        }
+        Ok(())
+    }
+
+    fn current(&self, home: &Path) -> Result<Receipt> {
         let at = now()?;
         let dir = self.directory(home)?;
         let path = dir.join("current.json");
@@ -104,7 +127,7 @@ impl Requirement {
             "Source needs rechecking"
         );
         self.validate(&dir, &receipt, at)?;
-        Ok(receipt.value)
+        Ok(receipt)
     }
 
     fn validate(&self, dir: &Path, receipt: &Receipt, at: u64) -> Result<()> {
