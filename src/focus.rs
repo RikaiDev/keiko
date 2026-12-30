@@ -4,11 +4,14 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path, time::UNIX_EPOCH};
+mod criteria;
 mod progress;
 mod signals;
 
 #[derive(Serialize, Deserialize)]
 struct Task {
+    #[serde(default)]
+    criteria: criteria::Criteria,
     #[serde(default)]
     checks: progress::Checks,
     #[serde(default)]
@@ -118,6 +121,7 @@ impl Queue {
                         return None;
                     }
                     let mut task = queued.map(|i| self.waiting.remove(i)).unwrap_or(Task {
+                        criteria: criteria::Criteria::new(name, from_plan),
                         checks: Default::default(),
                         progress: Default::default(),
                         terms: signals::subject(name),
@@ -152,6 +156,7 @@ impl Queue {
                     return Some("An earlier task is still active. Keep this item queued unless the user explicitly changes priority.".into());
                 }
                 self.active = Some(Task {
+                    criteria: criteria::Criteria::new(name, from_plan),
                     checks: Default::default(),
                     progress: Default::default(),
                     terms: signals::subject(name),
@@ -174,7 +179,10 @@ impl Queue {
                 if let Some(name) = name {
                     let id = key(name);
                     if id != active.key {
-                        self.waiting.retain(|t| t.key != id);
+                        self.waiting.retain(|t| t.key != id || !t.from_plan);
+                        return None;
+                    }
+                    if !active.from_plan {
                         return None;
                     }
                 }
@@ -218,10 +226,12 @@ impl Queue {
         queue.as_object_mut().unwrap().remove("signals");
         if let Some(task) = queue["active"].as_object_mut() {
             task.remove("progress");
+            task.remove("criteria");
             task.remove("checks");
         }
         for task in queue["waiting"].as_array_mut().into_iter().flatten() {
             task.as_object_mut().unwrap().remove("progress");
+            task.as_object_mut().unwrap().remove("criteria");
             task.as_object_mut().unwrap().remove("checks");
         }
         json!({"schema":"keiko.focus.v1","state":"completed","queue":queue,
@@ -249,6 +259,11 @@ pub fn status(session: &str, agent: Option<&str>) -> Result<Value> {
     let time = now()?;
     let mut report = q.report(time);
     let root = std::env::current_dir()?.canonicalize()?;
+    report["discovered"] = q
+        .active
+        .as_ref()
+        .map(|t| t.criteria.report(&root, time.saturating_sub(t.since)))
+        .unwrap_or(Value::Null);
     report["acceptance"] = q
         .active
         .as_ref()
@@ -297,7 +312,8 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
             e["tool_name"].as_str(),
             Some("Bash" | "exec_command" | "shell_command")
         )
-        && (scope::home()?.join("focus-checks.json").is_file()
+        && (criteria::relevant(e)
+            || scope::home()?.join("focus-checks.json").is_file()
             || e["tool_input"]["cmd"]
                 .as_str()
                 .or(e["tool_input"]["command"].as_str())
@@ -332,15 +348,31 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         queue.signals.question.clear();
     }
     let time = now()?;
+    let mut notice = None;
     if probe && let Some(active) = queue.active.as_mut() {
+        let conflict = active.criteria.conflicts();
+        active.criteria.observe(e, &Path::new(cwd).canonicalize()?);
+        if !conflict && active.criteria.conflicts() {
+            notice=Some("Issue criteria changed or conflict with the task. Preserve the user's requirements and reconcile sources before claiming completion.".to_owned());
+        }
         active.checks.observe(e);
         progress::observe(active, &Path::new(cwd).canonicalize()?, e, time)?;
     }
-    let mut notice = None;
     events.sort_by_key(|e| !matches!(e, Event::Finish(_)));
     for event in events {
+        if matches!(event, Event::Write(_))
+            && let Some(task) = queue.active.as_mut()
+        {
+            task.criteria.invalidate()
+        }
         if let Some(s) = queue.change(event, time) {
             notice = Some(s)
+        }
+    }
+    if kind == "UserPromptSubmit" || e["tool_name"] == "update_plan" {
+        let root = Path::new(cwd).canonicalize()?;
+        for task in queue.active.iter_mut().chain(queue.waiting.iter_mut()) {
+            task.criteria.pin(&root)
         }
     }
     let after = serde_json::to_vec(&queue)?;

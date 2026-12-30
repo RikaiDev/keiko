@@ -66,7 +66,7 @@ pub const CHECKS: &[&str] = &[
     "typecheck",
 ];
 
-fn source(root: &Path, name: &str) -> Option<String> {
+pub(crate) fn source(root: &Path, name: &str) -> Option<String> {
     let path = root.join(name);
     if !path.symlink_metadata().ok()?.is_file() {
         return None;
@@ -89,14 +89,15 @@ fn source(root: &Path, name: &str) -> Option<String> {
     (text.len() as u64 <= LIMIT).then_some(text)
 }
 
-fn make_targets(root: &Path, entries: &mut Vec<String>) {
-    let Some(name) = ["GNUmakefile", "makefile", "Makefile"]
+pub(crate) fn makefile(root: &Path) -> Option<String> {
+    let name = ["GNUmakefile", "makefile", "Makefile"]
         .into_iter()
-        .find(|name| root.join(name).symlink_metadata().is_ok())
-    else {
-        return;
-    };
-    let Some(text) = source(root, name) else {
+        .find(|name| root.join(name).symlink_metadata().is_ok())?;
+    source(root, name)
+}
+
+fn make_targets(root: &Path, entries: &mut Vec<String>) {
+    let Some(text) = makefile(root) else {
         return;
     };
     for line in text.lines().filter(|line| !line.starts_with('\t')) {
@@ -113,7 +114,7 @@ fn make_targets(root: &Path, entries: &mut Vec<String>) {
     }
 }
 
-fn guidance(root: &Path) -> Option<String> {
+pub(crate) fn entries(root: &Path) -> Vec<String> {
     let mut entries = Vec::new();
     make_targets(root, &mut entries);
     if let Some(pkg) =
@@ -140,6 +141,11 @@ fn guidance(root: &Path) -> Option<String> {
     {
         entries.push("ruff check --output-format=sarif".into());
     }
+    entries
+}
+
+fn guidance(root: &Path) -> Option<String> {
+    let entries = entries(root);
     (!entries.is_empty()).then(|| format!(
         "Local check candidates: {}. Review definitions and use applicable checks under existing permissions before reporting success. Discovery supplies no execution authority or result.",
         entries.join(", ")
