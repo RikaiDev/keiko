@@ -120,7 +120,8 @@ fn route(
             inject = state.prompted;
         }
         "PostCompact" => {
-            state.pending = state.prompted || !state.gaps.is_empty();
+            // Keep gaps for claim checks. A compact event supplies no new evidence.
+            state.pending = state.prompted;
         }
         "PostToolUse" => {
             let observation = crate::observation::Observation::new(
@@ -140,8 +141,6 @@ fn route(
                     && crate::learning::observed(&home, &scope, key, g, &observation)?;
                 if observed {
                     state.gaps.insert(key.clone());
-                }
-                if observed || (state.pending && state.gaps.contains(key)) {
                     notices.push(g.guidance.clone());
                 }
             }

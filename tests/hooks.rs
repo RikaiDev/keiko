@@ -338,8 +338,22 @@ fn scoped_gaps_survive_compaction_without_recording_tool_data() {
             json!({"tool_input":{"cmd":input},"tool_response":format!("{response} private-marker")}),
         );
         assert!(notice["hookSpecificOutput"]["additionalContext"].is_string());
-        hook("PostCompact", json!({}));
-        hook("PostToolUse", json!({"tool_response":"healthy"}));
+        let original = notice["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap();
+        for _ in 0..2 {
+            hook("PostCompact", json!({}));
+            let next = hook("PostToolUse", json!({"tool_response":"healthy"}));
+            assert!(
+                !next["hookSpecificOutput"]["additionalContext"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(original)
+            );
+        }
         let stop = json!({"last_assistant_message":claim});
         assert_eq!(hook("Stop", stop.clone())["decision"], "block");
         let mut other = stop.clone();
