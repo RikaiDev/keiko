@@ -135,6 +135,7 @@ and keep a regression test that fails if the guard disappears.
 | Bind corrections to failed evidence | `verify-fix` and `tests/acceptance.rs` |
 | Reject missing results | `proof/Completion.lean` and native coverage tests |
 | Keep native sources and release checks current | `make quality` locally and in CI |
+| Test each hook rule with a failure and a normal control. Compare provider usage when paired receipts exist | `keiko hook-quality`, `tests/hook_quality.rs` and `make quality` |
 
 Run `make quality` before committing. Run `cargo build --locked --release`
 to build the CLI. Run `target/release/keiko self-check --json` to inspect the fixture.

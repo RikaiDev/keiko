@@ -9,6 +9,7 @@ mod correction;
 mod delivery;
 mod discovery;
 mod freshness;
+mod hook_quality;
 mod learning;
 mod native_event;
 mod observation;
@@ -42,6 +43,8 @@ struct Cli {
 enum Action {
     /// Handle native Codex context and report events.
     CodexHook,
+    /// Replay labeled native events offline. Optionally compare pinned provider usage.
+    HookQuality(hook_quality::Options),
     #[command(hide = true)]
     WorkspaceProbe,
     /// Recheck a topic through its operator-pinned collector.
@@ -115,6 +118,7 @@ fn run(action: Action) -> Result<Value> {
             rules::Rules::load(&root)?.probe(&root)
         }
         Action::CodexHook => codex::handle(native_event::read(std::io::stdin().lock())?),
+        Action::HookQuality(options) => hook_quality::run(options),
         Action::Review(evidence) => Ok(serde_json::to_value(review::decide(
             read_event()?,
             evidence.evaluate()?.as_ref(),

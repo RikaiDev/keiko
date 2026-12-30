@@ -13,6 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bin="${CARGO_TARGET_DIR:-target}/release/keiko"
 "$bin" check --require-rule native --json
+"$bin" hook-quality --json
 "$bin" self-check --run-dir "$work/fixture" --json
 test -s "$work/fixture/trace/session.json"
 for phase in 001 002 003 004; do
