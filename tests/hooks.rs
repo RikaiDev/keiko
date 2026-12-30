@@ -988,10 +988,27 @@ fn discover_local_checks_before_execution_without_trusting_recipes() {
     assert!(compact.contains("make verify") && !compact.contains("make quality"));
     assert!(compact.contains("lint") && !compact.contains("deploy"));
     assert!(compact.contains("ruff check --output-format=sarif"));
+    for (kind, tool) in [
+        ("PostToolUse", "apply_patch"),
+        ("PostCompact", ""),
+        ("UserPromptSubmit", ""),
+    ] {
+        assert_eq!(hook(kind, tool), json!({}));
+    }
+    for (session, agent) in [("fresh", "child"), ("another", "")] {
+        let event = json!({"cwd":root,"session_id":session,"agent_id":agent,"hook_event_name":"UserPromptSubmit"});
+        assert!(
+            call(home.path(), "codex-hook", event.clone())
+                .to_string()
+                .contains("make verify")
+        );
+        assert_eq!(call(home.path(), "codex-hook", event), json!({}));
+    }
+    fs::write(root.join("Makefile"), "quality:\n").unwrap();
     assert!(
         hook("PostToolUse", "apply_patch")
             .to_string()
-            .contains("make verify")
+            .contains("make quality")
     );
     assert_eq!(hook("PostToolUse", "Bash"), json!({}));
     assert!(!home.path().join(".local/state/keiko/practice").exists());
@@ -1001,6 +1018,12 @@ fn discover_local_checks_before_execution_without_trusting_recipes() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(home.path().join("external"), root.join("Makefile")).unwrap();
     assert_eq!(hook("UserPromptSubmit", ""), json!({}));
+    fs::write(root.join("package.json"), r#"{"scripts":{"lint":"check"}}"#).unwrap();
+    assert!(
+        hook("UserPromptSubmit", "")
+            .to_string()
+            .contains("script lint")
+    );
 }
 
 #[test]

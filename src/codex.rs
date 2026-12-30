@@ -13,6 +13,8 @@ use std::{fs, io::Write, path::Path};
 struct State {
     active: bool,
     pending: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    prompted: bool,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     gaps: std::collections::BTreeSet<String>,
 }
@@ -79,12 +81,14 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                         .map(|(_, g)| g.guidance.clone()),
                 );
             }
-            state.active = scope.relevant(prompt) || (state.active && follow);
+            let requested = scope.relevant(prompt);
+            state.prompted = requested || (state.prompted && follow);
+            state.active = requested || (state.active && follow);
             state.pending = false;
-            inject = state.active;
+            inject = state.prompted;
         }
         "PostCompact" => {
-            state.pending = state.active || !state.gaps.is_empty();
+            state.pending = state.prompted || !state.gaps.is_empty();
         }
         "PostToolUse" => {
             let observation = crate::observation::Observation::new(
@@ -92,9 +96,12 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                 &event["tool_input"],
                 &event["tool_response"],
             );
-            if !state.active && scope.relevant(&observation.input) {
+            let activated = !state.active && scope.relevant(&observation.input);
+            if activated {
                 state.active = true;
-                state.pending = true;
+                // A tool can touch a related service without changing the user's task.
+                inject = scope.relevant(string(&event["tool_input"], "path"))
+                    || scope.relevant(string(&event["tool_input"], "file_path"));
             }
             for (key, g) in &rules {
                 let observed = !state.gaps.contains(key)
@@ -106,10 +113,10 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                     notices.push(g.guidance.clone());
                 }
             }
-            if !state.pending && notices.is_empty() {
+            if !state.pending && notices.is_empty() && !activated {
                 return Ok((json!({}), None));
             }
-            inject = state.pending && state.active;
+            inject |= state.pending && state.prompted;
             state.pending = false;
         }
         "Stop" => {
@@ -206,9 +213,15 @@ pub fn handle(event: Value) -> Result<Value> {
     let automatic = (valid && (discover || closing))
         .then(|| crate::automatic::notice(cwd, &event, closing))
         .flatten();
-    let candidates = (discover && valid)
-        .then(|| crate::discovery::guidance(cwd))
-        .flatten();
+    let candidates = if discover && valid {
+        crate::discovery::notice(
+            cwd,
+            string(&event, "session_id"),
+            event["agent_id"].as_str(),
+        )
+    } else {
+        None
+    };
     if kind != "Stop"
         && (practice.is_some()
             || candidates.is_some()

@@ -1,6 +1,56 @@
 //! Read candidate entry points without evaluating project code or granting authority.
 use serde_json::Value;
-use std::{fs::OpenOptions, io::Read, path::Path};
+use std::{
+    fs::{self, OpenOptions},
+    io::{Read, Write},
+    path::Path,
+};
+
+// Cache only the last suggestion, never a check result or an admission decision.
+pub fn notice(root: &Path, session: &str, agent: Option<&str>) -> Option<String> {
+    let hint = guidance(root);
+    // Failure to memoize an optional suggestion must not suppress other checks.
+    if changed(root, session, agent, hint.as_deref()).unwrap_or(true) {
+        hint
+    } else {
+        None
+    }
+}
+
+fn changed(
+    root: &Path,
+    session: &str,
+    agent: Option<&str>,
+    hint: Option<&str>,
+) -> anyhow::Result<bool> {
+    let dir = crate::scope::home()?.join("discovery");
+    let key = crate::trace::digest(&serde_json::to_vec(&(
+        root.canonicalize()?,
+        session,
+        agent,
+    ))?);
+    let path = dir.join(key);
+    if hint.is_none() && !path.try_exists()? {
+        return Ok(false);
+    }
+    fs::create_dir_all(&dir)?;
+    let lock = fs::File::create(dir.join("update.lock"))?;
+    lock.lock()?;
+    let Some(message) = hint else {
+        if path.try_exists()? {
+            fs::remove_file(path)?;
+        }
+        return Ok(false);
+    };
+    let digest = crate::trace::digest(message.as_bytes());
+    if fs::read_to_string(&path).is_ok_and(|last| last == digest) {
+        return Ok(false);
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(digest.as_bytes())?;
+    tmp.persist(path)?;
+    Ok(true)
+}
 
 pub const CHECKS: &[&str] = &[
     "quality",
@@ -63,7 +113,7 @@ fn make_targets(root: &Path, entries: &mut Vec<String>) {
     }
 }
 
-pub fn guidance(root: &Path) -> Option<String> {
+fn guidance(root: &Path) -> Option<String> {
     let mut entries = Vec::new();
     make_targets(root, &mut entries);
     if let Some(pkg) =

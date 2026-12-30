@@ -52,6 +52,35 @@ fn recover_scope_without_storing_messages_or_exporting_project_context() {
         "PostToolUse"
     );
     assert_eq!(call("PostToolUse", json!({})), json!({}));
+    let incidental = |kind: &str, mut data: Value| {
+        data["session_id"] = json!("incidental");
+        call(kind, data)
+    };
+    assert_eq!(
+        incidental(
+            "PostToolUse",
+            json!({"tool_input":{"cmd":"ps | grep import-worker"}})
+        ),
+        json!({})
+    );
+    assert_eq!(incidental("PostCompact", json!({})), json!({}));
+    assert_eq!(
+        incidental("PostToolUse", json!({"tool_input":{"cmd":"git status"}})),
+        json!({})
+    );
+    assert_eq!(
+        incidental("UserPromptSubmit", json!({"prompt":"continue"})),
+        json!({})
+    );
+    assert_eq!(
+        incidental("Stop", json!({"last_assistant_message":"Preview all done"}))["decision"],
+        "block"
+    );
+    assert_eq!(
+        incidental("UserPromptSubmit", json!({"prompt":"import"})),
+        start
+    );
+    incidental("UserPromptSubmit", json!({"prompt":"Different project"}));
     for text in [
         "Not all done. Preview all done.",
         "Not all done, but preview all done.",
