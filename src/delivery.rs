@@ -6,6 +6,24 @@ use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
 type Pending = BTreeMap<String, Option<String>>;
 
+fn pending_file(root: &Path, session: &Value, agent: &Value) -> Result<std::path::PathBuf> {
+    Ok(scope::home()?
+        .join("delivery")
+        .join(trace::digest(&serde_json::to_vec(&(root, session, agent))?)))
+}
+
+pub fn summary(root: &Path, session: &str, agent: Option<&str>) -> Result<Value> {
+    let file = pending_file(root, &serde_json::json!(session), &serde_json::json!(agent))?;
+    if !file.try_exists()? {
+        return Ok(serde_json::json!({"pending_record":false}));
+    }
+    let pending: Pending = trace::load(&file)?;
+    let steps = pending.values().filter(|v| v.is_none()).count();
+    Ok(
+        serde_json::json!({"pending_record":true,"open_steps":steps,"fields_awaiting_readback":pending.len()-steps}),
+    )
+}
+
 fn key(v: &Value) -> String {
     trace::digest(v.to_string().as_bytes())
 }
@@ -99,11 +117,7 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         return Ok(guidance);
     };
     let dir = scope::home()?.join("delivery");
-    let path = dir.join(trace::digest(&serde_json::to_vec(&(
-        root,
-        &e["session_id"],
-        &e["agent_id"],
-    ))?));
+    let path = pending_file(&root, &e["session_id"], &e["agent_id"])?;
     if !path.try_exists()? && kind != "PostToolUse" {
         return Ok(guidance);
     }

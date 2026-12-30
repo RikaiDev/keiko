@@ -1,6 +1,152 @@
 use serde_json::{Value, json};
 
 #[test]
+fn process_recovery_is_scoped_and_never_confers_acceptance() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    run(
+        root,
+        "codex-hook",
+        json!({"hook_event_name":"UserPromptSubmit","prompt":"start task: publish"}),
+    );
+    let observe = |id: &str, cmd: &str, code: i32| {
+        run(
+            root,
+            "codex-hook",
+            json!({
+        "hook_event_name":"PostToolUse","tool_name":"exec_command","tool_use_id":id,
+        "tool_input":{"cmd":cmd},"tool_response":{"exit_code":code}}),
+        )
+    };
+    observe("a", "cargo test", 1);
+    observe("a", "cargo test", 1);
+    observe("b", "cargo test", 1);
+    observe("c", "cargo test || true", 0);
+    observe("d", "cargo test other", 0);
+    let metrics = || run(root, "focus", json!({}));
+    assert_eq!(metrics()["check_commands"]["recoveries"], 0);
+    observe("e", "cargo test", 0);
+    observe("f", "cargo test", 1);
+    let r = metrics();
+    assert_eq!(r["check_commands"]["recoveries"], 1);
+    assert_eq!(r["check_commands"]["repeated_failures"], 1);
+    assert_eq!(r["check_commands"]["regressions"], 1);
+    assert_eq!(r["check_commands"]["last_failed_commands"], 1);
+    assert_eq!(r["acceptance"]["configured"], false);
+}
+
+#[test]
+fn scoped_acceptance_tracks_recovery_regression_and_ambiguity() {
+    use sha2::{Digest, Sha256};
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let dir = root.join(".local/state/keiko");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cmd = "probe active";
+    let hash = format!("{:x}", Sha256::digest(cmd.as_bytes()));
+    let configure = |expected: &str| {
+        let config = json!([{"root":root.canonicalize().unwrap(),"task":"publish","checks":{
+            "version":{"commands":[hash],"capture":"version=(v[0-9]+)","expected":expected,"ttl_seconds":600},
+            "health":{"commands":[hash],"capture":"health=(ok|bad)","expected":"ok","ttl_seconds":600}}}]);
+        std::fs::write(dir.join("focus-checks.json"), config.to_string()).unwrap();
+    };
+    configure("v2");
+    let ask = |s: &str| {
+        run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"UserPromptSubmit","prompt":s}),
+        )
+    };
+    let read = || run(root, "focus", json!({}))["acceptance"]["criteria"].clone();
+    let observe = |id: &str, cmd: &str, out: &str, exit: i32| {
+        run(
+            root,
+            "codex-hook",
+            json!({
+        "hook_event_name":"PostToolUse","tool_name":"exec_command","tool_use_id":id,
+        "tool_input":{"cmd":cmd},"tool_response":{"exit_code":exit,"output":out}}),
+        )
+    };
+    ask("start task: publish");
+    observe("a", "probe other", "version=v2", 0);
+    assert_eq!(read()["version"]["state"], "unobserved");
+    let old = "version=v1 health=ok private-marker";
+    observe("b", cmd, old, 0);
+    observe("b", cmd, old, 0);
+    observe("c", cmd, "version=v1 health=ok clock=1234", 0);
+    let r = read();
+    assert_eq!(r["version"]["state"], "blocked");
+    assert_eq!(r["version"]["unchanged"], 1);
+    assert_eq!(r["health"]["state"], "met");
+    ask("urgent: interruption");
+    observe("d", cmd, "version=v2", 0);
+    assert!(read().is_null());
+    ask("resume previous task");
+    assert_eq!(read(), r);
+    observe("e", cmd, "version=v2", 1);
+    assert_eq!(read()["version"]["state"], "unknown");
+    observe("f", cmd, "version=v2 version=v1", 0);
+    assert_eq!(read()["version"]["unreadable"], 2);
+    observe("g", cmd, "version=v2 health=ok", 0);
+    assert_eq!(read()["version"]["recoveries"], 1);
+    observe("h", cmd, old, 0);
+    assert_eq!(read()["version"]["regressions"], 1);
+    run(
+        root,
+        "codex-hook",
+        json!({"hook_event_name":"PostToolUse","tool_name":"exec_command",
+        "tool_input":{"cmd":cmd},"tool_response":{"output":"version=v2","exit_code":0,"truncated":true}}),
+    );
+    assert_eq!(read()["version"]["state"], "unknown");
+    observe("i", cmd, "version=v2", 0);
+    let state = dir
+        .join("focus")
+        .read_dir()
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name() != "update.lock")
+        .unwrap()
+        .path();
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    stored["active"]["progress"]["checks"]["version"]["at"] = json!(0);
+    std::fs::write(&state, stored.to_string()).unwrap();
+    assert_eq!(read()["version"]["state"], "expired");
+    configure("v3");
+    assert_eq!(read()["version"]["state"], "unobserved");
+    for entry in dir.join("focus").read_dir().unwrap() {
+        let data = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        assert!(!data.contains("private-marker") && !data.contains(cmd));
+    }
+}
+
+#[test]
+fn focus_uses_native_pending_readback_without_a_profile() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    run(
+        root,
+        "codex-hook",
+        json!({"hook_event_name":"UserPromptSubmit","prompt":"start task: publish"}),
+    );
+    let call = |method: &str, version: u32| {
+        run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"PostToolUse","tool_name":"http_request",
+        "tool_input":{"url":"https://example.invalid/settings","method":method,"json":{"version":version}},
+        "tool_response":{"status":200,"json":{"version":version}}}),
+        )
+    };
+    let status = || run(root, "focus", json!({}))["delivery"].clone();
+    call("PATCH", 2);
+    call("GET", 1);
+    assert_eq!(status()["fields_awaiting_readback"], 1);
+    call("GET", 2);
+    assert_eq!(status()["pending_record"], false);
+}
+
+#[test]
 fn unlinked_runs_are_reviewable_but_never_force_a_detour() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

@@ -4,10 +4,15 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path, time::UNIX_EPOCH};
+mod progress;
 mod signals;
 
 #[derive(Serialize, Deserialize)]
 struct Task {
+    #[serde(default)]
+    checks: progress::Checks,
+    #[serde(default)]
+    progress: progress::Progress,
     #[serde(default)]
     terms: signals::Terms,
     key: String,
@@ -113,6 +118,8 @@ impl Queue {
                         return None;
                     }
                     let mut task = queued.map(|i| self.waiting.remove(i)).unwrap_or(Task {
+                        checks: Default::default(),
+                        progress: Default::default(),
                         terms: signals::subject(name),
                         key: id,
                         since: now,
@@ -145,6 +152,8 @@ impl Queue {
                     return Some("An earlier task is still active. Keep this item queued unless the user explicitly changes priority.".into());
                 }
                 self.active = Some(Task {
+                    checks: Default::default(),
+                    progress: Default::default(),
                     terms: signals::subject(name),
                     key: id,
                     since: now,
@@ -207,8 +216,17 @@ impl Queue {
     fn report(&self, now: u64) -> Value {
         let mut queue = serde_json::to_value(self).expect("serializable focus queue");
         queue.as_object_mut().unwrap().remove("signals");
+        if let Some(task) = queue["active"].as_object_mut() {
+            task.remove("progress");
+            task.remove("checks");
+        }
+        for task in queue["waiting"].as_array_mut().into_iter().flatten() {
+            task.as_object_mut().unwrap().remove("progress");
+            task.as_object_mut().unwrap().remove("checks");
+        }
         json!({"schema":"keiko.focus.v1","state":"completed","queue":queue,
             "writes":self.signals.metrics(),
+            "check_commands":self.active.as_ref().map(|t|t.checks.metrics()),
             "elapsed_ms":self.active.as_ref().map(|t|now.saturating_sub(t.since)),
             "mean_confirmed_resume_ms":self.resume_delay_ms.checked_div(self.confirmed_resumes),
             "extra_tokens":null,"observed":true})
@@ -227,7 +245,18 @@ pub fn status(session: &str, agent: Option<&str>) -> Result<Value> {
     if !path.try_exists()? {
         return Ok(json!({"state":"completed","observed":false}));
     }
-    Ok(trace::load::<Queue>(&path)?.report(now()?))
+    let q = trace::load::<Queue>(&path)?;
+    let time = now()?;
+    let mut report = q.report(time);
+    let root = std::env::current_dir()?.canonicalize()?;
+    report["acceptance"] = q
+        .active
+        .as_ref()
+        .map(|t| progress::report(t, &root, time))
+        .transpose()?
+        .unwrap_or(Value::Null);
+    report["delivery"] = crate::delivery::summary(&root, session, agent)?;
+    Ok(report)
 }
 
 pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
@@ -263,7 +292,23 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         }
         _ => return Ok(None),
     }
-    if events.is_empty() && kind != "UserPromptSubmit" {
+    let probe = kind == "PostToolUse"
+        && matches!(
+            e["tool_name"].as_str(),
+            Some("Bash" | "exec_command" | "shell_command")
+        )
+        && (scope::home()?.join("focus-checks.json").is_file()
+            || e["tool_input"]["cmd"]
+                .as_str()
+                .or(e["tool_input"]["command"].as_str())
+                .and_then(|s| s.split_ascii_whitespace().next())
+                .is_some_and(|s| {
+                    matches!(
+                        s,
+                        "make" | "cargo" | "go" | "bun" | "npm" | "pnpm" | "pytest"
+                    )
+                }));
+    if events.is_empty() && kind != "UserPromptSubmit" && !probe {
         return Ok(None);
     }
     let Some((cwd, id)) = e["cwd"].as_str().zip(e["session_id"].as_str()) else {
@@ -287,6 +332,10 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         queue.signals.question.clear();
     }
     let time = now()?;
+    if probe && let Some(active) = queue.active.as_mut() {
+        active.checks.observe(e);
+        progress::observe(active, &Path::new(cwd).canonicalize()?, e, time)?;
+    }
     let mut notice = None;
     events.sort_by_key(|e| !matches!(e, Event::Finish(_)));
     for event in events {
@@ -295,6 +344,22 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         }
     }
     let after = serde_json::to_vec(&queue)?;
+    if let Some(message) = notice.as_mut()
+        && let Some(task) = queue.active.as_ref()
+        && !task.progress.is_empty()
+        && let Ok(data) = progress::report(task, &Path::new(cwd).canonicalize()?, time)
+        && let Some(criteria) = data["criteria"].as_object()
+    {
+        let met = criteria.values().filter(|v| v["state"] == "met").count();
+        let blocked = criteria
+            .values()
+            .filter(|v| v["state"] == "blocked")
+            .count();
+        message.push_str(&format!(
+            " Acceptance checks: {met} met, {blocked} blocked, {} unresolved.",
+            criteria.len() - met - blocked
+        ));
+    }
     if before != after {
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(&after)?;
