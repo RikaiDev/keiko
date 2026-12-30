@@ -321,15 +321,21 @@ fn run(root: &Path, arg: &str, mut e: Value) -> Value {
     e["session_id"] = json!("session");
     e["cwd"] = json!(root);
     let mut p = c
-        .stdin(Stdio::piped())
+        .stdin(if arg == "codex-hook" {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    p.stdin
-        .take()
-        .unwrap()
-        .write_all(e.to_string().as_bytes())
-        .unwrap();
+    if arg == "codex-hook" {
+        p.stdin
+            .take()
+            .unwrap()
+            .write_all(e.to_string().as_bytes())
+            .unwrap();
+    }
     let out = p.wait_with_output().unwrap();
     assert!(out.status.success());
     serde_json::from_slice(&out.stdout).unwrap()
