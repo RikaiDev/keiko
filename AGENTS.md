@@ -120,6 +120,7 @@ and keep a regression test that fails if the guard disappears.
 | Keep omitted plan steps and unmatched remote readbacks open without a workspace profile | `delivery::event`, `codex::handle` and `tests/hooks.rs` |
 | Carry observed gaps across follow-ups and check each completion claim | `codex::route`, `scope::Scope`, `tests/codex.rs` and `tests/hooks.rs` |
 | Share draft review across hosts and limit native retries | `review::decide`, `agy_hook::handle` and `tests/hooks.rs` |
+| Require revision for new report findings by default | `report::screen`, `review::decide` and `tests/hooks.rs` |
 | Keep correction bounded and learned gates restrictive | `correction::Repair`, `correction::assess` and `tests/report.rs` |
 | Surface training failures and block incomparable gates | `report::Evidence::evaluate`, `agent::run` and `tests/report.rs` |
 | Require fresh session verification and bounded turns | `agent::run` and `tests/agent.rs` |

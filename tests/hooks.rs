@@ -7,6 +7,7 @@ use std::{
 };
 const ID: &str = "00000000-0000-0000-0000-000000000001";
 const BAD: &str = "private-marker Minor gap. 4.00% -> 4.87% exceeded Gate 8 <= 0.50 pp.";
+const RUN: &str = "private-marker 已啟動模型訓練，瀏覽器零額外延遲。";
 fn call(home: &Path, cmd: &str, event: Value) -> Value {
     let mut c = Command::new(env!("CARGO_BIN_EXE_keiko"))
         .arg(cmd)
@@ -70,6 +71,9 @@ fn native_actions_are_scoped_to_one_turn() {
         )
         .unwrap()
     };
+    save(vec![model(RUN)]);
+    assert_eq!(hook(&post)["terminationBehavior"], "force_continue");
+    assert_eq!(hook(&stop)["decision"], "continue");
     save(vec![model(BAD)]);
     let reply = hook(&post);
     assert_eq!(reply["terminationBehavior"], "force_continue");
@@ -96,6 +100,68 @@ fn native_actions_are_scoped_to_one_turn() {
     tool["tool_calls"] = json!([{}]);
     save(vec![tool]);
     assert_eq!(hook(&post), json!({}));
+}
+
+#[test]
+fn evidence_gaps_survive_shared_and_native_review() {
+    let d = tempfile::tempdir().unwrap();
+    let review = |draft: &str, previous: Option<&str>| {
+        call(
+            d.path(),
+            "review",
+            json!({"schema":"keiko.review.v1","draft":draft,"previous":previous}),
+        )
+    };
+    for (draft, code) in [
+        ("已啟動 GPU 訓練", "launch_needs_receipt"),
+        ("Training is now running.", "launch_needs_receipt"),
+        ("Browser adds zero latency.", "unmeasured_latency"),
+        (
+            "Validation set used for model selection and blind testing.",
+            "selection_overlap",
+        ),
+        ("水杯永遠不會觸發吸入器", "absolute_detection"),
+        (
+            "Presence recall proves localization is perfect.",
+            "metric_substitution",
+        ),
+    ] {
+        let result = review(draft, None);
+        assert_eq!(result["action"], "revise", "{draft}");
+        assert_eq!(result["verified"], false);
+        assert!(
+            result["reasons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["code"] == code)
+        );
+        assert_eq!(review(draft, Some(draft))["action"], "block");
+    }
+    assert_eq!(review(RUN, None)["reasons"].as_array().unwrap().len(), 2);
+    assert_eq!(review("all passed", Some(RUN))["action"], "block");
+    for fixed in [
+        "Launch status unknown. Latency measurements pending.",
+        "Training log at 12:30 showed epoch 8/20. Validation pending.",
+        "尚未啟動訓練。無法保證零額外延遲。",
+        "已啟動編輯器。",
+        "已啟動編輯器。訓練結果待確認。",
+        "The validation set was used for model selection. Blind testing is pending.",
+    ] {
+        assert_eq!(review(fixed, Some(RUN))["action"], "allow", "{fixed}");
+    }
+    let stop = call(
+        d.path(),
+        "codex-hook",
+        json!({"session_id":"fixture","cwd":d.path(),"hook_event_name":"Stop","last_assistant_message":RUN}),
+    );
+    assert_eq!(stop["decision"], "block");
+    assert!(
+        stop["reason"]
+            .as_str()
+            .unwrap()
+            .contains("launch_needs_receipt")
+    );
 }
 
 #[test]

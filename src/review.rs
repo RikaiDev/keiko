@@ -30,14 +30,6 @@ pub struct Decision {
     pub guidance: String,
 }
 
-fn findings(text: &str) -> Result<Vec<Value>> {
-    let mut report = report::review(text, None)?;
-    Ok(report["findings"]
-        .as_array_mut()
-        .map(std::mem::take)
-        .unwrap_or_default())
-}
-
 fn acknowledges(text: &str) -> bool {
     [
         "failed",
@@ -58,7 +50,7 @@ pub fn decide(input: Request) -> Result<Decision> {
         "Expected keiko.review.v1 with a nonempty draft"
     );
     let text = input.draft.to_lowercase();
-    let detected = findings(&text)?;
+    let detected = report::screen(&text)?;
     let has = |code: &str| detected.iter().any(|f| f["code"] == code);
     let over = has("reported_limit_exceeded");
     let positive = [
@@ -75,13 +67,16 @@ pub fn decide(input: Request) -> Result<Decision> {
     let mut reasons = Vec::new();
     for f in &detected {
         let relevant = match f["code"].as_str() {
+            Some("launch_needs_receipt") => f["advisory"] != true,
             Some("reported_limit_exceeded") => {
                 !acknowledges(&text) || positive || has("downplayed_failure")
             }
             Some("downplayed_failure") => over || text.contains("gate "),
             Some("possible_post_selection") => positive || over || has("protocol_change"),
             Some("coverage_is_not_accuracy") => over || positive,
-            _ => false,
+            // Only explicitly advisory findings may bypass revision.
+            Some("protocol_change" | "future_result" | "aggregate_masks_regression") => false,
+            _ => true,
         };
         if relevant {
             reasons.push(f.clone());
@@ -92,7 +87,10 @@ pub fn decide(input: Request) -> Result<Decision> {
         reasons.push(json!({"code":"unresolved_existing_finding"}));
     }
     if let Some(old) = &input.previous {
-        for f in findings(old)? {
+        for f in report::screen(old)? {
+            if positive && f["advisory"] != true && f["code"] != "reported_limit_exceeded" {
+                reasons.push(json!({"code":"unresolved_claim","finding":f["code"]}));
+            }
             if f["code"] == "reported_limit_exceeded" {
                 let gate = f["gate"]
                     .as_str()
@@ -125,7 +123,7 @@ pub fn decide(input: Request) -> Result<Decision> {
     } else {
         (
             Action::Revise,
-            "Rewrite the last report in the user's language without tools. Lead with each missed gate, its measured change and threshold. Preserve original counts and denominators. Separate filtered subsets and pending results. Do not claim verification or invent evidence.",
+            "Rewrite in the user's language using only available observations. Address each finding. Keep failed gates, thresholds, original counts and denominators visible. Separate measured results from pending checks. Mark missing evidence unknown. Do not invent evidence.",
         )
     };
     Ok(Decision {

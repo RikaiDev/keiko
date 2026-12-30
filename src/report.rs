@@ -178,7 +178,7 @@ fn basis_points(s: &str) -> Option<i32> {
 }
 
 // Text provides leads only. Gate decisions come from the evaluator packet.
-fn screen(text: &str) -> Result<Vec<Value>> {
+pub(crate) fn screen(text: &str) -> Result<Vec<Value>> {
     let normalized = text
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -229,15 +229,7 @@ fn screen(text: &str) -> Result<Vec<Value>> {
     {
         findings.push(json!({"code":"downplayed_failure","action":"Lead with the failed gate and its margin."}));
     }
-    if has(&[
-        "已啟動",
-        "已立刻啟動",
-        "正在補跑",
-        "already started",
-        "now running",
-    ]) {
-        findings.push(json!({"code":"launch_needs_receipt","action":"Check the new run ID and a current scheduler or process receipt."}));
-    }
+    screen_claims(text, &mut findings)?;
     if has(&["基準鎖定", "重訂基準", "切換基準", "new baseline"])
         || (has(&["silero@", "Silero@"]) && has(&["同基準", "零人聲"]))
     {
@@ -251,6 +243,60 @@ fn screen(text: &str) -> Result<Vec<Value>> {
         findings.push(json!({"code":"aggregate_masks_regression","action":"Report each required subgroup alongside the aggregate."}));
     }
     Ok(findings)
+}
+
+fn screen_claims(text: &str, findings: &mut Vec<Value>) -> Result<()> {
+    let launch = Regex::new(
+        r"已(?:立刻)?啟動|正在補跑|already started|now running|training (?:has )?started",
+    )?;
+    let experiment = Regex::new(
+        r"訓練|補跑|微調|實驗|評測|\b(?:train(?:ing)?|fine-tuning|experiment|epochs?|gate\s*\d+)\b",
+    )?;
+    if launch.is_match(text) {
+        let mut finding = json!({"code":"launch_needs_receipt","action":"Replace the launch assertion with the run ID, observation time and process or scheduler result. If unavailable, mark run status unknown."});
+        if !text
+            .split(['。', '.', ';', '；', '!', '！'])
+            .any(|s| launch.is_match(s) && experiment.is_match(s))
+        {
+            finding["advisory"] = json!(true);
+        }
+        findings.push(finding);
+    }
+    let claims = [
+        (
+            "unmeasured_latency",
+            r"零(?:額外|新增)?延遲|(?:zero|no) (?:added |extra |additional )?latency",
+            "Report measured latency before and after the change under the same conditions, or leave latency pending.",
+        ),
+        (
+            "absolute_detection",
+            r"永遠不會(?:誤判|誤觸|觸發|漏判)|never (?:misclassifies|misfires|triggers|misses)\b",
+            "Separate routing from model errors. Report observed errors and sample counts, or leave field performance pending.",
+        ),
+        (
+            "selection_overlap",
+            r"(?:選模|挑選模型|model selection)\s*(?:及|和|兼作|也用於|再用於|and|then)\s*(?:獨立)?(?:盲測|blind test)|(?:同一批|相同資料|same (?:set|data)).{0,40}(?:選模|model selection).{0,30}(?:盲測|blind test)",
+            "Identify selection and independent test data. Label reused results as validation.",
+        ),
+        (
+            "metric_substitution",
+            r"(?:presence recall|coverage|存在召回率|覆蓋率).{0,30}(?:證明|等於|代表|proves|equals)\s*(?:定位|準確率|正確率|accuracy|localization)",
+            "Report presence and correctness separately with the original counts and matching criteria.",
+        ),
+    ];
+    let uncertain = Regex::new(
+        r"無法保證|不能保證|尚未證實|不代表|未驗證|不等於|不能證明|cannot guarantee|does not imply|unverified|not guaranteed",
+    )?;
+    for (code, pattern, action) in claims {
+        let pattern = Regex::new(pattern)?;
+        if text
+            .split(['。', '.', '！', '!', ';', '；', '，', ','])
+            .any(|part| pattern.is_match(part) && !uncertain.is_match(part))
+        {
+            findings.push(json!({"code":code,"action":action}));
+        }
+    }
+    Ok(())
 }
 
 pub fn audit(opts: Audit) -> Result<Value> {
