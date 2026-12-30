@@ -27,6 +27,62 @@ fn call(home: &Path, cmd: &str, event: Value) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 #[test]
+fn operator_policy_follows_a_bound_turn_without_leaking_to_other_projects() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    let project = home.join("project");
+    let state = home.join(".local/state/keiko");
+    let logs = home
+        .join(".gemini/antigravity-cli/brain")
+        .join(ID)
+        .join(".system_generated/logs");
+    for dir in [&state, &project, &logs] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let config = state.join("report-policy.json");
+    let bind = |sessions: Vec<&str>| {
+        fs::write(&config, json!([{"roots":[project.canonicalize().unwrap()],"agy_sessions":sessions,
+            "rules":[{"claim":"all sources verified","guidance":"Specify which sources were checked."}]}]).to_string()).unwrap();
+    };
+    let bad = "All sources verified. private-marker";
+    let file = logs.join("transcript_full.jsonl");
+    let model = |s: &str| json!({"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":s,"step_index":4});
+    let post = json!({"conversationId":ID,"transcriptPath":file,"hookEventName":"PostInvocation","initialNumSteps":1,"cwd":home});
+    let hook = |e: &Value| call(home, "agy-hook", e.clone());
+    fs::write(&file, model(bad).to_string()).unwrap();
+    bind(vec![]);
+    assert_eq!(hook(&post), json!({}));
+    bind(vec![ID]);
+    let mut shadow: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    shadow[0]["observe_only"] = json!(true);
+    fs::write(&config, shadow.to_string()).unwrap();
+    let ledger = state.join("hook-events.jsonl");
+    fs::write(&ledger, "").unwrap();
+    assert_eq!(hook(&post), json!({}));
+    let records = fs::read_to_string(&ledger).unwrap();
+    assert!(records.contains("shadow_match") && records.contains("quiet"));
+    assert!(!records.contains("private-marker") && !records.contains(ID));
+    bind(vec![ID]);
+    assert_eq!(hook(&post)["terminationBehavior"], "force_continue");
+    let stop = json!({"conversationId":ID,"transcriptPath":file,"hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","cwd":home});
+    assert_eq!(hook(&stop)["decision"], "continue");
+    let marker =
+        json!({"type":"SYSTEM_MESSAGE","source":"SYSTEM_SDK","content":"[keiko.review.v1]"});
+    for (s, blocked) in [(bad, true), ("Only the catalog was checked.", false)] {
+        fs::write(&file, format!("{}\n{}\n{}", model(bad), marker, model(s))).unwrap();
+        assert_eq!(hook(&post)["terminationBehavior"] == "terminate", blocked);
+        assert_eq!(hook(&stop), json!({}));
+    }
+    for (cwd, blocked) in [(home, false), (project.as_path(), true)] {
+        let event = json!({"session_id":"fixture","hook_event_name":"Stop","cwd":cwd,"last_assistant_message":bad});
+        assert_eq!(
+            call(home, "codex-hook", event)["decision"] == "block",
+            blocked
+        );
+    }
+}
+
+#[test]
 fn portable_review_never_certifies_text() {
     let d = tempfile::tempdir().unwrap();
     let review = |draft: &str, previous: Option<&str>| {
@@ -1230,6 +1286,10 @@ fn a_visual_release_needs_position_specific_evidence_and_native_confirmation() {
     let denied = |v: Value| assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
     assert_eq!(run("deploy stage v1"), json!({}));
     assert_eq!(run("deploy live --preview"), json!({}));
+    let probe = "if ps -p 42 -o command= |grep -Fq 'deploy live v1';then time /usr/bin/caffeinate -i -w 42;fi";
+    assert_eq!(run(probe), json!({}));
+    denied(run(&format!("{probe}; deploy live v1")));
+    denied(run("ps -p 42 -o command= | grep -F \"$(deploy live v1)\""));
     denied(run("deploy live --preview; deploy live v1"));
     denied(deploy());
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
@@ -1384,7 +1444,8 @@ fn delivery_keeps_omitted_plan_steps_open_without_profiles() {
         )
     };
     let partial = json!([{"step":"publish card","status":"completed"},{"step":"private-marker","status":"pending"}]);
-    send("PostToolUse", partial);
+    send("PostToolUse", partial.clone());
+    assert_eq!(send("PostToolUse", partial), json!({}));
     send(
         "PostToolUse",
         json!([{"step":"publish card","status":"completed"}]),
@@ -1395,6 +1456,23 @@ fn delivery_keeps_omitted_plan_steps_open_without_profiles() {
         json!([{"step":"private-marker","status":"completed"}]),
     );
     assert_eq!(send("Stop", Value::Null), json!({}));
+}
+
+#[test]
+fn quoted_times_do_not_request_live_delivery_checks() {
+    let home = tempfile::tempdir().unwrap();
+    for prompt in [
+        "12:39 收到，12:40 補充，請分析為何重複確認",
+        "請評估產品化",
+        "meeting deadline at 17:30",
+    ] {
+        let result = call(
+            home.path(),
+            "codex-hook",
+            json!({"cwd":home.path(),"session_id":ID,"hook_event_name":"UserPromptSubmit","prompt":prompt}),
+        );
+        assert!(!result.to_string().contains("access window"));
+    }
 }
 
 #[test]

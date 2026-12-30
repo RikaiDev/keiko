@@ -34,6 +34,11 @@ fn native_replay_and_provider_overhead_are_distinct() {
     assert_eq!(r["false_blocks"]["count"], 0);
     assert_eq!(r["misses"]["count"], 0);
     assert_eq!(r["hook_failures"]["count"], 0);
+    let rows = r["observations"].as_array().unwrap();
+    assert_eq!(rows.len() as u64, r["hook_failures"]["total"]);
+    assert!(rows.iter().all(|row| row["expected"] == row["observed"]
+        && row["elapsed_us"].is_u64()
+        && row["case"].is_string()));
     assert!(r["revision_requests"].as_u64().unwrap() > 0);
     assert_eq!(r["provider_usage"]["status"], "unknown");
     assert!(r["provider_usage"]["extra_calls"].is_null());
@@ -61,4 +66,19 @@ fn native_replay_and_provider_overhead_are_distinct() {
     let mut different = ok;
     different[1]["workload"] = json!("other");
     run(Some(different), false, 2);
+}
+#[test]
+fn usage_returns_success_for_an_empty_local_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_keiko"))
+        .env("HOME", dir.path())
+        .env_remove("CODEX_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .args(["usage", "--json", "--hours", "4"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["schema"], "keiko.usage.v1");
+    assert!(report["weekly"].is_null());
 }

@@ -21,8 +21,10 @@ mod rules;
 mod runtime;
 mod scope;
 mod session;
+mod telemetry;
 mod tools;
 mod trace;
+mod usage;
 mod visual;
 
 use anyhow::{Result, ensure};
@@ -41,6 +43,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Analyze local agent usage and recurring pre-tool denials without exporting prompts.
+    Usage {
+        #[arg(long, default_value_t=24, value_parser=clap::value_parser!(u32).range(1..=168))]
+        hours: u32,
+    },
     /// Handle native Codex context and report events.
     CodexHook,
     /// Replay labeled native events offline. Optionally compare pinned provider usage.
@@ -112,19 +119,23 @@ fn read_event<T: serde::de::DeserializeOwned>() -> Result<T> {
 }
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::Usage { hours } => {
+            let home = std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("missing HOME"))?;
+            Ok(usage::analyze(std::path::Path::new(&home), hours))
+        }
         Action::RefreshEvidence { topic } => freshness::refresh(&topic),
         Action::WorkspaceProbe => {
             let root = std::env::current_dir()?;
             rules::Rules::load(&root)?.probe(&root)
         }
-        Action::CodexHook => codex::handle(native_event::read(std::io::stdin().lock())?),
+        Action::CodexHook => telemetry::handle(false),
         Action::HookQuality(options) => hook_quality::run(options),
         Action::Review(evidence) => Ok(serde_json::to_value(review::decide(
             read_event()?,
             evidence.evaluate()?.as_ref(),
             false,
         )?)?),
-        Action::AgyHook => agy_hook::handle(read_event()?),
+        Action::AgyHook => telemetry::handle(true),
         Action::AgyReport(options) => agy::run(options),
         Action::AuditReport(options) => report::audit(options),
         Action::Session(options) => agent::stdio(options),

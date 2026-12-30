@@ -102,7 +102,12 @@ pub fn handle(event: Value) -> Result<Value> {
                 .find(|r| r["type"] == "PLANNER_RESPONSE")
         })
         .and_then(|r| r["content"].as_str());
-    let decision = review::decide(
+    let cwd = event["cwd"]
+        .as_str()
+        .map(PathBuf::from)
+        .unwrap_or(std::env::current_dir()?);
+    let findings = crate::scope::report_findings(&cwd, event["conversationId"].as_str(), draft)?;
+    let mut decision = review::decide(
         Request {
             schema: "keiko.review.v1".into(),
             draft: draft.into(),
@@ -122,6 +127,21 @@ pub fn handle(event: Value) -> Result<Value> {
         None,
         false,
     )?;
+    if !findings.is_empty() {
+        if decision.action == Action::Allow {
+            decision.action = if prior.is_some() {
+                Action::Block
+            } else {
+                Action::Revise
+            };
+            decision.guidance = "Narrow the report to observed evidence. Do not rerun work.".into();
+        }
+        decision.reasons.extend(
+            findings
+                .into_iter()
+                .map(|s| json!({"code":"unsupported_claim","guidance":s})),
+        );
+    }
     let message = format!(
         "{MARK} {} {}",
         decision.guidance,

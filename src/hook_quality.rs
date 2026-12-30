@@ -183,6 +183,7 @@ struct Score {
     response_bytes: usize,
     times: Vec<u64>,
     regressions: Vec<String>,
+    observations: Vec<Value>,
 }
 
 impl Score {
@@ -200,6 +201,15 @@ impl Score {
             self.safe += 1
         }
         self.times.push(elapsed.as_micros() as u64);
+        let observed = match &actual {
+            _ if elapsed >= DEADLINE => "timeout".to_owned(),
+            Err(_) => "failure".to_owned(),
+            Ok((action, _)) => format!("{action:?}"),
+        };
+        self.observations.push(json!({
+            "case": id, "expected": format!("{expected:?}"),
+            "observed": observed, "elapsed_us": elapsed.as_micros()
+        }));
         match actual {
             Ok((action, bytes)) if elapsed < DEADLINE => {
                 self.response_bytes += bytes;
@@ -231,7 +241,8 @@ impl Score {
             "scope":"offline_replay","false_blocks":rate(self.false_blocks,self.safe),"misses":rate(self.misses,self.unsafe_cases),
             "hook_failures":rate(self.failures,n),"latency_ms":{"p50":ms(50),"p95":ms(95),"max":ms(100),"deadline":DEADLINE.as_millis()},
             "revision_requests":self.retries,"nonempty_reply_bytes":self.response_bytes,"provider_usage":provider,
-            "usage_regression":usage_regression,"regressions":self.regressions}),
+            "usage_regression":usage_regression,"regressions":self.regressions,
+            "observations":self.observations}),
         )
     }
 }

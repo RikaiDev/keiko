@@ -26,8 +26,7 @@ fn observe(e: &Value, pending: &mut Pending) -> bool {
                 let id = key(&serde_json::json!(["step", step.trim()]));
                 match item["status"].as_str() {
                     Some("pending" | "in_progress") => {
-                        pending.insert(id, None);
-                        changed = true;
+                        changed |= pending.insert(id, None) != Some(None);
                     }
                     Some("completed") => changed |= pending.remove(&id).is_some(),
                     _ => {}
@@ -58,8 +57,7 @@ fn observe(e: &Value, pending: &mut Pending) -> bool {
                 let id = key(&serde_json::json!(["field", url, field]));
                 let expected = Some(key(value));
                 if write {
-                    pending.insert(id, expected);
-                    changed = true;
+                    changed |= pending.insert(id, expected.clone()) != Some(expected);
                 } else if pending.get(&id) == Some(&expected) {
                     pending.remove(&id);
                     changed = true;
@@ -86,8 +84,15 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         _ => e,
     };
     let mut guidance = None;
-    if kind=="UserPromptSubmit" && let Some(prompt)=e["prompt"].as_str()
-        && regex::Regex::new(r"(?i)(?:[01]?[0-9]|2[0-3]):[0-5][0-9]|deadline|access expires|到期|截止|限時|產品化|productiz")?.is_match(prompt) {
+    const ACCESS_WINDOW: &str = concat!(
+        r"(?i)\baccess (?:expires|ends|closes)\b|",
+        r"(?:vpn|連線|操作窗口|維護窗口|存取權|權限)[^。\n]{0,24}",
+        r"(?:到期|截止|限時|關閉|只到|開放到|expires|deadline)"
+    );
+    if kind == "UserPromptSubmit"
+        && let Some(prompt) = e["prompt"].as_str()
+        && regex::Regex::new(ACCESS_WINDOW)?.is_match(prompt)
+    {
         guidance = Some("Check the actual access window and approved source now. Separate independently executable changes from builds. Verify live effects and the operator workflow separately. Do not infer permission from a deadline.".into());
     }
     let Ok(root) = Path::new(e["cwd"].as_str().unwrap_or_default()).canonicalize() else {

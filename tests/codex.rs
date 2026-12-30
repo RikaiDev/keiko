@@ -40,7 +40,21 @@ fn recover_scope_without_storing_messages_or_exporting_project_context() {
         assert!(!s.contains("secret-marker"));
         serde_json::from_str::<Value>(&s).unwrap()
     };
+    let answer = |text: &str| {
+        let rows = json!([{"answer":text,"question":"Pause import before access expires?"}]);
+        call(
+            "UserPromptSubmit",
+            json!({"prompt":format!("<send_user_message_question_reply>\n{rows}\n</send_user_message_question_reply>")}),
+        )
+    };
+    assert_eq!(answer("Stage first"), json!({}));
     let start = call("UserPromptSubmit", json!({"prompt":"import secret-marker"}));
+    assert_eq!(answer("import"), start);
+    assert_eq!(answer("Stage first"), json!({}));
+    assert_eq!(
+        call("Stop", json!({"last_assistant_message":"Preview all done"}))["decision"],
+        "block"
+    );
     assert_eq!(
         start["hookSpecificOutput"]["additionalContext"],
         "preview -> plan -> readback"

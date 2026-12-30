@@ -48,9 +48,30 @@ fn screenshot(file: &Path) -> Result<String> {
     Ok(trace::digest(&bytes))
 }
 
+// Only mask a literal consumed by a fixed-string process probe. Keep every
+// subsequent branch visible to the release guard.
+fn without_probe_literal(cmd: &str) -> Result<Option<String>> {
+    let pattern = concat!(
+        r"\A[ \t]*(?:if[ \t]+)?(?:/bin/)?ps[ \t]+-p[ \t]+[0-9]+[ \t]+-o[ \t]+command=",
+        r"[ \t]*\|[ \t]*(?:/usr/bin/)?grep[ \t]+-Fq?[ \t]+'([a-zA-Z0-9_ ./=:,-]+)'",
+        r"(?:[ \t]*;|\z)"
+    );
+    Ok(regex::Regex::new(pattern)?.captures(cmd).map(|c| {
+        let mut rest = cmd.to_owned();
+        rest.replace_range(c.get(1).unwrap().range(), "");
+        rest
+    }))
+}
+
 impl Review {
     pub fn applies(&self, cmd: &str) -> Result<bool> {
-        if !crate::scope::Gap::pattern(&self.trigger)?.is_match(cmd) {
+        let trigger = crate::scope::Gap::pattern(&self.trigger)?;
+        if !trigger.is_match(cmd) {
+            return Ok(false);
+        }
+        if let Some(rest) = without_probe_literal(cmd)?
+            && !trigger.is_match(&rest)
+        {
             return Ok(false);
         }
         if let Some(pattern) = &self.preview

@@ -23,7 +23,28 @@ fn string<'a>(event: &'a Value, key: &str) -> &'a str {
     event[key].as_str().unwrap_or_default()
 }
 
-fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String>)> {
+// The host echoes its question in a reply. Only the user's selection is new intent.
+fn selected_answers(prompt: &str) -> Option<String> {
+    let body = prompt
+        .trim()
+        .strip_prefix("<send_user_message_question_reply>")?
+        .strip_suffix("</send_user_message_question_reply>")?;
+    let rows: Vec<Value> = serde_json::from_str(body).ok()?;
+    if rows.is_empty() {
+        return None;
+    }
+    rows.iter()
+        .map(|r| r["answer"].as_str())
+        .collect::<Option<Vec<_>>>()
+        .map(|answers| answers.join("\n"))
+}
+
+fn route(
+    event: &Value,
+    kind: &str,
+    draft: &str,
+    answering: bool,
+) -> Result<(Value, Option<String>)> {
     let home = scope::home()?;
     let file = home.join("scopes.json");
     let id = string(event, "session_id");
@@ -69,6 +90,17 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
                 if rule.on_prompt(&home, prompt)? {
                     notices.push(rule.recheck());
                 }
+            }
+            if answering && !scope.relevant(prompt) {
+                // Keep the original gaps for Stop without reissuing unrelated instructions.
+                return Ok((
+                    if notices.is_empty() {
+                        json!({})
+                    } else {
+                        json!({"hookSpecificOutput":{"hookEventName":kind,"additionalContext":notices.join("\n")}})
+                    },
+                    None,
+                ));
             }
             let follow = scope.continues(prompt, state.active);
             if !follow {
@@ -167,7 +199,14 @@ fn route(event: &Value, kind: &str, draft: &str) -> Result<(Value, Option<String
     Ok((reply, None))
 }
 
-pub fn handle(event: Value) -> Result<Value> {
+pub fn handle(mut event: Value) -> Result<Value> {
+    let mut answering = false;
+    if event["hook_event_name"] == "UserPromptSubmit"
+        && let Some(answer) = selected_answers(string(&event, "prompt"))
+    {
+        event["prompt"] = json!(answer);
+        answering = true;
+    }
     let kind = string(&event, "hook_event_name");
     if kind == "PreToolUse" {
         let tool = string(&event, "tool_name");
@@ -192,7 +231,7 @@ pub fn handle(event: Value) -> Result<Value> {
         });
     }
     let draft = string(&event, "last_assistant_message");
-    let (mut reply, scope) = route(&event, kind, draft)?;
+    let (mut reply, scope) = route(&event, kind, draft, answering)?;
     let practice = crate::practice::event(&event, kind)?;
     let discover = matches!(kind, "UserPromptSubmit" | "PostCompact")
         || kind == "PostToolUse"
@@ -270,6 +309,9 @@ pub fn handle(event: Value) -> Result<Value> {
         .collect();
     if let Some(reason) = scope {
         reasons.push(reason);
+    }
+    if valid {
+        reasons.extend(crate::scope::report_findings(cwd, None, draft)?);
     }
     if decision.action == Action::Revise {
         reasons.push(format!(

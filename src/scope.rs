@@ -3,6 +3,58 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+/// A trusted operator may bind a reporting policy to workspaces or native
+/// conversations. Never infer a binding from model text or execute project code.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReportPolicy {
+    #[serde(default)]
+    observe_only: bool,
+    roots: Vec<PathBuf>,
+    agy_sessions: Vec<String>,
+    rules: Vec<ReportRule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReportRule {
+    claim: String,
+    guidance: String,
+}
+
+pub fn report_findings(cwd: &Path, agy_id: Option<&str>, draft: &str) -> Result<Vec<String>> {
+    let file = home()?.join("report-policy.json");
+    if !file.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let policies: Vec<ReportPolicy> = crate::trace::load(&file)?;
+    let root = cwd.is_absolute().then(|| cwd.canonicalize().ok()).flatten();
+    let mut messages = Vec::new();
+    for policy in policies {
+        let bound = agy_id.is_some_and(|id| policy.agy_sessions.iter().any(|s| s == id));
+        if !bound
+            && !root
+                .as_ref()
+                .is_some_and(|r| policy.roots.iter().any(|p| r.starts_with(p)))
+        {
+            continue;
+        }
+        for rule in policy.rules {
+            if Gap::pattern(&rule.claim)?.is_match(draft) && !messages.contains(&rule.guidance) {
+                if policy.observe_only {
+                    let _ = crate::telemetry::append(serde_json::json!({
+                        "action":"shadow_match","rule":crate::trace::digest(rule.claim.as_bytes()),
+                        "host":if agy_id.is_some() {"agy"} else {"codex"}
+                    }));
+                } else {
+                    messages.push(rule.guidance);
+                }
+            }
+        }
+    }
+    Ok(messages)
+}
+
 pub fn home() -> Result<PathBuf> {
     Ok(PathBuf::from(std::env::var_os("HOME").context("Missing home")?).join(".local/state/keiko"))
 }
