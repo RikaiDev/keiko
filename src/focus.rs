@@ -1,0 +1,309 @@
+//! Scheduling is advisory. It never establishes verification or changes authorization.
+use crate::{scope, trace};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{fs, io::Write, path::Path, time::UNIX_EPOCH};
+
+#[derive(Serialize, Deserialize)]
+struct Task {
+    key: String,
+    since: u64,
+    urgent: bool,
+    from_plan: bool,
+    query_seen: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Queue {
+    active: Option<Task>,
+    waiting: Vec<Task>,
+    interruptions: u64,
+    returns: u64,
+    deferred: u64,
+    status_queries: u64,
+    resume_due: Option<u64>,
+    confirmed_resumes: u64,
+    resume_delay_ms: u64,
+}
+
+enum Event<'a> {
+    Start(&'a str, bool, bool),
+    Return,
+    Finish(Option<&'a str>),
+    Question,
+    Recall,
+}
+
+fn prompt(text: &str) -> Option<Event<'_>> {
+    let text = text.trim();
+    if text.len() > 512 || text.contains(['\n', '\r']) {
+        return None;
+    }
+    if matches!(text, "插單完成" | "回到原任務" | "resume previous task") {
+        return Some(Event::Return);
+    }
+    if matches!(text, "目前任務完成" | "close current task") {
+        return Some(Event::Finish(None));
+    }
+    if matches!(text, "繼續" | "continue" | "resume") {
+        return Some(Event::Recall);
+    }
+    if text.ends_with(['?', '？'])
+        && ["進度", "多久", "了嗎", "好了沒", "status", "how long"]
+            .iter()
+            .any(|s| text.contains(s))
+    {
+        return Some(Event::Question);
+    }
+    for (prefix, urgent) in [
+        ("請緊急處理", true),
+        ("緊急先處理", true),
+        ("請立即處理", true),
+        ("urgent: ", true),
+        ("請開始", false),
+        ("接下來請處理", false),
+        ("start task: ", false),
+    ] {
+        if let Some(task) = text
+            .strip_prefix(prefix)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(Event::Start(task, urgent, false));
+        }
+    }
+    None
+}
+
+fn key(name: &str) -> String {
+    trace::digest(name.trim().as_bytes())
+}
+
+impl Queue {
+    fn change(&mut self, event: Event<'_>, now: u64) -> Option<String> {
+        match event {
+            Event::Start(name, urgent, from_plan) => {
+                let id = key(name);
+                if let Some(active) = &mut self.active {
+                    if active.key == id {
+                        active.urgent |= urgent;
+                        if let Some(at) = self.resume_due.take() {
+                            self.confirmed_resumes += 1;
+                            self.resume_delay_ms += now.saturating_sub(at);
+                        }
+                        return None;
+                    }
+                    // A plan step can be a subtask of a user goal.
+                    if from_plan && !active.from_plan && !urgent {
+                        return None;
+                    }
+                    let queued = self.waiting.iter().position(|t| t.key == id);
+                    if queued.is_some() && !urgent {
+                        return None;
+                    }
+                    if queued.is_none() && self.waiting.len() >= 32 {
+                        return None;
+                    }
+                    let mut task = queued.map(|i| self.waiting.remove(i)).unwrap_or(Task {
+                        key: id,
+                        since: now,
+                        urgent,
+                        from_plan,
+                        query_seen: false,
+                    });
+                    if urgent && !active.urgent {
+                        task.urgent = true;
+                        self.waiting.insert(0, std::mem::replace(active, task));
+                        self.interruptions += 1;
+                        self.resume_due = None;
+                        return Some("Handle the urgent task first. Retain the original start time and resume the interrupted task afterward.".into());
+                    }
+                    task.urgent |= urgent;
+                    let i = if urgent {
+                        self.waiting
+                            .iter()
+                            .position(|t| !t.urgent)
+                            .unwrap_or(self.waiting.len())
+                    } else {
+                        self.waiting.len()
+                    };
+                    self.waiting.insert(i, task);
+                    if queued.is_some() {
+                        return None;
+                    }
+                    self.deferred += 1;
+                    return Some("An earlier task is still active. Keep this item queued unless the user explicitly changes priority.".into());
+                }
+                self.active = Some(Task {
+                    key: id,
+                    since: now,
+                    urgent,
+                    from_plan,
+                    query_seen: false,
+                });
+                None
+            }
+            Event::Return => {
+                if !self.active.as_ref()?.urgent || self.waiting.is_empty() {
+                    return None;
+                }
+                self.change(Event::Finish(None), now)
+            }
+            Event::Finish(name) => {
+                let active = self.active.as_ref()?;
+                if let Some(name) = name {
+                    let id = key(name);
+                    if id != active.key {
+                        self.waiting.retain(|t| t.key != id);
+                        return None;
+                    }
+                }
+                self.active = None;
+                self.resume_due = None;
+                if self.waiting.is_empty() {
+                    return None;
+                }
+                let next = self.waiting.remove(0);
+                self.returns += 1;
+                self.resume_due = Some(now);
+                self.active = Some(next);
+                self.reminder(now)
+            }
+            Event::Question => {
+                let active = self.active.as_mut()?;
+                self.status_queries += 1;
+                if active.query_seen {
+                    return None;
+                }
+                active.query_seen = true;
+                Some("Answer the question without starting new implementation work. Return to the active task unless the user redirects it.".into())
+            }
+            Event::Recall => self.reminder(now),
+        }
+    }
+
+    fn reminder(&self, now: u64) -> Option<String> {
+        let task = self.active.as_ref()?;
+        Some(format!(
+            "Resume the {} task started at Unix time {} ({} min elapsed). Use the last verified checkpoint. Keep the original clock.",
+            if task.urgent { "urgent" } else { "primary" },
+            task.since / 1000,
+            now.saturating_sub(task.since) / 60000
+        ))
+    }
+    fn report(&self, now: u64) -> Value {
+        json!({"schema":"keiko.focus.v1","state":"completed","queue":self,
+            "elapsed_ms":self.active.as_ref().map(|t|now.saturating_sub(t.since)),
+            "mean_confirmed_resume_ms":self.resume_delay_ms.checked_div(self.confirmed_resumes),
+            "extra_tokens":null,"observed":true})
+    }
+}
+
+fn now() -> Result<u64> {
+    Ok(UNIX_EPOCH.elapsed()?.as_millis() as u64)
+}
+fn file(cwd: &Path, session: &str, agent: Option<&str>) -> Result<std::path::PathBuf> {
+    let id = trace::digest(&serde_json::to_vec(&(cwd.canonicalize()?, session, agent))?);
+    Ok(scope::home()?.join("focus").join(id))
+}
+pub fn status(session: &str, agent: Option<&str>) -> Result<Value> {
+    let path = file(&std::env::current_dir()?, session, agent)?;
+    if !path.try_exists()? {
+        return Ok(json!({"state":"completed","observed":false}));
+    }
+    Ok(trace::load::<Queue>(&path)?.report(now()?))
+}
+
+pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
+    let mut events = Vec::new();
+    match kind {
+        "UserPromptSubmit" => events.extend(e["prompt"].as_str().and_then(prompt)),
+        "PostCompact" => events.push(Event::Recall),
+        "PostToolUse" if e["tool_name"] == "update_plan" => {
+            let r = &e["tool_response"];
+            if r["isError"] == true || !(r["success"] == true || r == "Plan updated") {
+                return Ok(None);
+            }
+            for step in e["tool_input"]["plan"].as_array().into_iter().flatten() {
+                let Some(text) = step["step"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let (name, urgent) = text
+                    .strip_prefix("[urgent] ")
+                    .map_or((text, false), |n| (n, true));
+                match step["status"].as_str() {
+                    Some("completed") => events.push(Event::Finish(Some(name))),
+                    Some("in_progress") => events.push(Event::Start(name, urgent, true)),
+                    _ => {}
+                }
+            }
+        }
+        _ => return Ok(None),
+    }
+    if events.is_empty() {
+        return Ok(None);
+    }
+    let Some((cwd, id)) = e["cwd"].as_str().zip(e["session_id"].as_str()) else {
+        return Ok(None);
+    };
+    let path = file(Path::new(cwd), id, e["agent_id"].as_str())?;
+    if !path.try_exists()? && !events.iter().any(|v| matches!(v, Event::Start(..))) {
+        return Ok(None);
+    }
+    let dir = path.parent().unwrap();
+    fs::create_dir_all(dir)?;
+    let lock = fs::File::create(dir.join("update.lock"))?;
+    lock.lock()?;
+    let mut queue = if path.try_exists()? {
+        trace::load::<Queue>(&path)?
+    } else {
+        Queue::default()
+    };
+    let before = serde_json::to_vec(&queue)?;
+    let time = now()?;
+    let mut notice = None;
+    events.sort_by_key(|e| !matches!(e, Event::Finish(_)));
+    for event in events {
+        if let Some(s) = queue.change(event, time) {
+            notice = Some(s)
+        }
+    }
+    let after = serde_json::to_vec(&queue)?;
+    if before != after {
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(&after)?;
+        tmp.persist(path)?;
+    }
+    Ok(notice)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clock_survives_status_checks_preemption_and_retries() {
+        let mut q = Queue::default();
+        let minute = 60_000;
+        q.change(prompt("請開始部署").unwrap(), 0);
+        q.change(prompt("這版有將統計功能上線了嗎？").unwrap(), 130 * minute);
+        q.change(prompt("請緊急處理故障").unwrap(), 145 * minute);
+        q.change(prompt("接下來請處理統計").unwrap(), 150 * minute);
+        q.change(prompt("插單完成").unwrap(), 160 * minute);
+        assert_eq!(q.active.as_ref().unwrap().key, key("部署"));
+        assert_eq!(q.waiting[0].key, key("統計"));
+        q.change(prompt("請開始部署").unwrap(), 163 * minute);
+        assert_eq!(q.report(201 * minute)["elapsed_ms"], 201 * minute);
+        assert_eq!(
+            q.report(201 * minute)["mean_confirmed_resume_ms"],
+            3 * minute
+        );
+        assert_eq!(q.interruptions, 1);
+        assert_eq!(q.deferred, 1);
+        assert!(prompt("12:00 meeting\nurgent: quoted history").is_none());
+    }
+}

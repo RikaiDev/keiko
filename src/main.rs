@@ -8,6 +8,7 @@ mod codex;
 mod correction;
 mod delivery;
 mod discovery;
+mod focus;
 mod freshness;
 mod hook_quality;
 mod learning;
@@ -43,6 +44,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Inspect a local priority queue in this workspace. No prompt text is retained.
+    Focus {
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+    },
     /// Analyze local agent usage and recurring pre-tool denials without exporting prompts.
     Usage {
         #[arg(long, default_value_t=24, value_parser=clap::value_parser!(u32).range(1..=168))]
@@ -119,6 +127,12 @@ fn read_event<T: serde::de::DeserializeOwned>() -> Result<T> {
 }
 fn run(action: Action) -> Result<Value> {
     match action {
+        Action::Focus { session, agent } => {
+            let id = session
+                .or_else(|| std::env::var("CODEX_THREAD_ID").ok())
+                .ok_or_else(|| anyhow::anyhow!("Specify --session or set CODEX_THREAD_ID"))?;
+            focus::status(&id, agent.as_deref())
+        }
         Action::Usage { hours } => {
             let home = std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("missing HOME"))?;
             Ok(usage::analyze(std::path::Path::new(&home), hours))

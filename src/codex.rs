@@ -250,6 +250,14 @@ pub fn handle(mut event: Value) -> Result<Value> {
     } else {
         None
     };
+    let focus = if valid && !answering {
+        crate::focus::event(&event, kind).unwrap_or_else(|_| {
+            eprintln!("Focus state unavailable");
+            None
+        })
+    } else {
+        None
+    };
     let automatic = (valid && (discover || closing))
         .then(|| crate::automatic::notice(cwd, &event, closing))
         .flatten();
@@ -264,6 +272,7 @@ pub fn handle(mut event: Value) -> Result<Value> {
     };
     if kind != "Stop"
         && (practice.is_some()
+            || focus.is_some()
             || candidates.is_some()
             || automatic.is_some()
             || cleanup.is_some()
@@ -272,6 +281,7 @@ pub fn handle(mut event: Value) -> Result<Value> {
         let previous = reply["hookSpecificOutput"]["additionalContext"].as_str();
         let context = [
             previous,
+            focus.as_deref(),
             practice.as_deref(),
             automatic.as_deref(),
             cleanup.as_deref(),
