@@ -22,7 +22,7 @@ pub fn handle(agy: bool) -> Result<Value> {
             .map(|s| crate::trace::digest(s.as_bytes()));
         if let Some(
             name @ ("Stop" | "PostInvocation" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse"
-            | "PostCompact"),
+            | "PostCompact" | "SessionStart"),
         ) = v[if agy {
             "hookEventName"
         } else {

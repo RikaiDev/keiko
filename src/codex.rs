@@ -207,6 +207,14 @@ pub fn handle(mut event: Value) -> Result<Value> {
         answering = true;
     }
     let kind = string(&event, "hook_event_name");
+    if kind == "SessionStart" {
+        return Ok(match crate::focus::event(&event, kind)? {
+            Some(message) => {
+                json!({"hookSpecificOutput":{"hookEventName":kind,"additionalContext":message}})
+            }
+            None => json!({}),
+        });
+    }
     if kind == "PreToolUse" {
         let tool = string(&event, "tool_name");
         let cwd = string(&event, "cwd");

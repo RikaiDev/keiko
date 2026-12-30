@@ -1,6 +1,80 @@
 use serde_json::{Value, json};
 
 #[test]
+fn recovery_separates_retired_work_and_resumes_only_the_active_goal() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let hook = |e| run(root, "codex-hook", e);
+    let ask = |s: &str| hook(json!({"hook_event_name":"UserPromptSubmit","prompt":s}));
+    let start = |source: &str| hook(json!({"hook_event_name":"SessionStart","source":source}));
+    let read =
+        || hook(json!({"hook_event_name":"PostToolUse","tool_name":"Read","tool_response":"ok"}));
+    assert_eq!(start("compact"), json!({}));
+    ask("start task: #71 v1.2.3 private-marker");
+    ask("start task: #72 v1.2.4 make quality");
+    ask("close current task");
+    hook(json!({"hook_event_name":"PostCompact"}));
+    let report = start("compact");
+    let h = &report["hookSpecificOutput"];
+    assert_eq!(h["hookEventName"], "SessionStart");
+    let text = h["additionalContext"].as_str().unwrap();
+    assert!(
+        text.contains("Active #72 v1.2.4")
+            && text.contains("Closed in schedule: #71 v1.2.3 (user)")
+    );
+    assert!(text.contains("outstanding required commands") && !text.contains("private-marker"));
+    assert_eq!(read(), json!({}));
+    assert_eq!(start("startup"), json!({}));
+    assert_eq!(start("fork"), json!({}));
+    assert_eq!(start("resume"), report);
+    hook(json!({"hook_event_name":"PostCompact"}));
+    assert!(read().to_string().contains("Active #72"));
+    assert_eq!(read(), json!({}));
+    ask("close current task");
+    assert!(!start("resume").to_string().contains("Active #"));
+    ask("start task: #71 v1.2.3 private-marker");
+    let state = run(root, "focus", json!({}));
+    assert_eq!(
+        state["queue"]["recovery"]["closed"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(state["discovered"]["issue_number"], 71);
+    assert!(!state.to_string().contains("private-marker"));
+}
+
+#[test]
+fn stale_plan_update_does_not_reopen_a_completed_step() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let plan = |state: &str| {
+        run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"PostToolUse","tool_name":"update_plan",
+        "tool_input":{"plan":[{"step":"closed-marker","status":state}]},"tool_response":{"success":true}}),
+        )
+    };
+    plan("in_progress");
+    plan("completed");
+    plan("in_progress");
+    let s = run(root, "focus", json!({}));
+    assert!(s["queue"]["active"].is_null());
+    assert_eq!(s["queue"]["recovery"]["closed"][0]["by_plan"], true);
+    assert_eq!(s["delivery"]["pending_record"], false);
+    run(
+        root,
+        "codex-hook",
+        json!({"hook_event_name":"UserPromptSubmit","prompt":"start task: closed-marker"}),
+    );
+    plan("in_progress");
+    assert_eq!(run(root, "focus", json!({}))["delivery"]["open_steps"], 1);
+    assert!(!s.to_string().contains("closed-marker"));
+}
+
+#[test]
 fn process_recovery_is_scoped_and_never_confers_acceptance() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();

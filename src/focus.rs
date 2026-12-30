@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path, time::UNIX_EPOCH};
 mod criteria;
 mod progress;
+mod recovery;
 mod signals;
 
 #[derive(Serialize, Deserialize)]
@@ -27,6 +28,8 @@ struct Task {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Queue {
+    #[serde(default)]
+    recovery: recovery::Recovery,
     #[serde(default)]
     signals: signals::Signals,
     active: Option<Task>,
@@ -100,6 +103,12 @@ impl Queue {
             Event::Write(w) => self.observe(w, now),
             Event::Start(name, urgent, from_plan) => {
                 let id = key(name);
+                if from_plan && self.recovery.contains(&id) {
+                    return None;
+                }
+                if !from_plan {
+                    self.recovery.reopen(&id)
+                }
                 if let Some(active) = &mut self.active {
                     if active.key == id {
                         active.urgent |= urgent;
@@ -179,13 +188,18 @@ impl Queue {
                 if let Some(name) = name {
                     let id = key(name);
                     if id != active.key {
-                        self.waiting.retain(|t| t.key != id || !t.from_plan);
+                        if let Some(index) =
+                            self.waiting.iter().position(|t| t.key == id && t.from_plan)
+                        {
+                            self.recovery.remember(&self.waiting.remove(index), now);
+                        }
                         return None;
                     }
                     if !active.from_plan {
                         return None;
                     }
                 }
+                self.recovery.remember(active, now);
                 self.active = None;
                 self.signals.reset();
                 self.resume_due = None;
@@ -274,9 +288,33 @@ pub fn status(session: &str, agent: Option<&str>) -> Result<Value> {
     Ok(report)
 }
 
+pub(crate) fn retired_steps(event: &Value) -> Result<impl Fn(&str) -> bool> {
+    let cwd = Path::new(event["cwd"].as_str().unwrap_or_default());
+    let session = event["session_id"].as_str().unwrap_or_default();
+    let retired = if cwd.is_absolute() && !session.is_empty() && event["tool_name"] == "update_plan"
+    {
+        let path = file(cwd, session, event["agent_id"].as_str())?;
+        if path.try_exists()? {
+            Some(trace::load::<Queue>(&path)?.recovery)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Ok(move |text: &str| {
+        retired
+            .as_ref()
+            .is_some_and(|r| r.contains(&key(text.strip_prefix("[urgent] ").unwrap_or(text))))
+    })
+}
+
 pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
     let mut events = Vec::new();
+    let restoring =
+        kind == "SessionStart" && matches!(e["source"].as_str(), Some("compact" | "resume"));
     match kind {
+        "SessionStart" if restoring => {}
         "UserPromptSubmit" => events.extend(e["prompt"].as_str().and_then(prompt)),
         "PostToolUse" if e["tool_name"] != "update_plan" => {
             events.extend(signals::write(e).map(Event::Write))
@@ -324,7 +362,8 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
                         "make" | "cargo" | "go" | "bun" | "npm" | "pnpm" | "pytest"
                     )
                 }));
-    if events.is_empty() && kind != "UserPromptSubmit" && !probe {
+    let passive = events.is_empty() && kind == "PostToolUse" && !probe;
+    if events.is_empty() && kind != "UserPromptSubmit" && !probe && !restoring && !passive {
         return Ok(None);
     }
     let Some((cwd, id)) = e["cwd"].as_str().zip(e["session_id"].as_str()) else {
@@ -335,6 +374,9 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     let dir = path.parent().unwrap();
+    if passive && !trace::load::<Queue>(&path)?.recovery.pending {
+        return Ok(None);
+    }
     fs::create_dir_all(dir)?;
     let lock = fs::File::create(dir.join("update.lock"))?;
     lock.lock()?;
@@ -344,6 +386,14 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         Queue::default()
     };
     let before = serde_json::to_vec(&queue)?;
+    if kind == "PostCompact" {
+        queue.recovery.pending = true;
+    }
+    let recovering =
+        restoring || (queue.recovery.pending && matches!(kind, "UserPromptSubmit" | "PostToolUse"));
+    if recovering {
+        queue.recovery.pending = false;
+    }
     if kind == "UserPromptSubmit" && !matches!(events.first(), Some(Event::Question(_))) {
         queue.signals.question.clear();
     }
@@ -376,6 +426,12 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         }
     }
     let after = serde_json::to_vec(&queue)?;
+    if recovering && let Some(context) = queue.recovery_context(Path::new(cwd), time) {
+        notice = Some(match notice {
+            Some(s) => format!("{s} {context}"),
+            None => context,
+        });
+    }
     if let Some(message) = notice.as_mut()
         && let Some(task) = queue.active.as_ref()
         && !task.progress.is_empty()

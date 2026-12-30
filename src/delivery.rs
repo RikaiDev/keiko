@@ -28,7 +28,7 @@ fn key(v: &Value) -> String {
     trace::digest(v.to_string().as_bytes())
 }
 
-fn observe(e: &Value, pending: &mut Pending) -> bool {
+fn observe(e: &Value, pending: &mut Pending, retired: impl Fn(&str) -> bool) -> bool {
     let input = &e["tool_input"];
     let result = &e["tool_response"];
     if result["isError"] == true || result["success"] == false {
@@ -44,6 +44,9 @@ fn observe(e: &Value, pending: &mut Pending) -> bool {
                 let id = key(&serde_json::json!(["step", step.trim()]));
                 match item["status"].as_str() {
                     Some("pending" | "in_progress") => {
+                        if retired(step.trim()) {
+                            continue;
+                        }
                         changed |= pending.insert(id, None) != Some(None);
                     }
                     Some("completed") => changed |= pending.remove(&id).is_some(),
@@ -130,7 +133,7 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         Pending::new()
     };
     if kind == "PostToolUse" {
-        if !observe(observation, &mut pending) {
+        if !observe(observation, &mut pending, crate::focus::retired_steps(e)?) {
             return Ok(None);
         }
         ensure!(pending.len() <= 512, "Review outstanding delivery evidence");

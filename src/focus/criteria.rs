@@ -20,9 +20,9 @@ static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Criteria {
-    version: Option<String>,
+    pub(super) version: Option<String>,
     minutes: Option<u64>,
-    issue: Option<u64>,
+    pub(super) issue: Option<u64>,
     required: BTreeMap<String, String>,
     baseline: Option<String>,
     project: Vec<String>,
