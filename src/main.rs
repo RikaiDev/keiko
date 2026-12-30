@@ -10,6 +10,7 @@ mod delivery;
 mod discovery;
 mod freshness;
 mod learning;
+mod native_event;
 mod observation;
 mod practice;
 mod promotion;
@@ -113,7 +114,7 @@ fn run(action: Action) -> Result<Value> {
             let root = std::env::current_dir()?;
             rules::Rules::load(&root)?.probe(&root)
         }
-        Action::CodexHook => codex::handle(read_event()?),
+        Action::CodexHook => codex::handle(native_event::read(std::io::stdin().lock())?),
         Action::Review(evidence) => Ok(serde_json::to_value(review::decide(
             read_event()?,
             evidence.evaluate()?.as_ref(),
@@ -193,7 +194,13 @@ fn main() -> ExitCode {
     let result =
         run(args.command).unwrap_or_else(|e| json!({"state":"blocked","reason":format!("{e:#}")}));
     if native && result["state"] == "blocked" {
-        eprintln!("Keiko could not read the native event");
+        let category = match result["reason"].as_str() {
+            Some("Event exceeds 1 MiB") => "text exceeds 1 MiB",
+            Some("Media event exceeds 32 MiB") => "media envelope exceeds 32 MiB",
+            Some("Invalid native JSON") => "invalid JSON",
+            _ => "handler or input error",
+        };
+        eprintln!("Keiko could not read the native event: {category}");
         println!("{{}}");
         return ExitCode::from(2);
     }
