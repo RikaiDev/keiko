@@ -199,6 +199,7 @@ pub fn handle(event: Value) -> Result<Value> {
             && matches!(string(&event, "tool_name"), "apply_patch" | "ApplyPatch");
     let cwd = Path::new(string(&event, "cwd"));
     let valid = cwd.is_absolute() && !string(&event, "session_id").is_empty();
+    let rejected = valid && crate::promotion::codex_rejection(&event, kind)?;
     let closing = kind == "Stop" && crate::practice::closing(draft);
     let cleanup = if valid && (kind != "Stop" || closing) {
         crate::cleanup::event(&event, kind)?
@@ -251,11 +252,16 @@ pub fn handle(event: Value) -> Result<Value> {
     if kind != "Stop" || draft.trim().is_empty() {
         return Ok(reply);
     }
-    let decision = review::decide(Request {
-        schema: "keiko.review.v1".into(),
-        draft: draft.into(),
-        previous: None,
-    })?;
+    let decision = review::decide(
+        Request {
+            schema: "keiko.review.v1".into(),
+            draft: draft.into(),
+            previous: None,
+            history: Vec::new(),
+        },
+        None,
+        rejected,
+    )?;
     let mut reasons: Vec<String> = practice
         .into_iter()
         .chain(automatic)

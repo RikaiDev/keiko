@@ -146,6 +146,55 @@ fn failure_first_even_if_the_aggregate_improved_and_another_gate_is_missing() {
 }
 
 #[test]
+fn promotion_requires_the_original_gate_order_and_scoring_policy() {
+    let mut audit_cmd = Command::new(BIN);
+    audit_cmd.args(["audit-report", "--json"]);
+    let screened = execute(
+        audit_cmd,
+        "Epoch 9 passed all gates. Single-use holdout.",
+        2,
+    );
+    assert_eq!(
+        screened["findings"][0]["code"],
+        "promotion_evidence_missing"
+    );
+    let data = json!({"run":"trial","required":["selection"],"measurements":[{
+        "gate":"selection","baseline_cohort":"a","candidate_cohort":"a","baseline_n":117,"candidate_n":117,
+        "metric":{"kind":"promotion","baseline_hits":110,"candidate_hits":113,"minimum_gain_bp":200,
+        "evaluator_accepted":true,"selection_locked_at":101,"first_test_access_at":102,
+        "evaluation_policy":"top1","deployment_policy":"top1"}
+    }]});
+    audit(&data, 0);
+    for (field, val, reason) in [
+        ("candidate_hits", json!(112), "gain_ok"),
+        ("candidate_hits", json!(109), "gain_ok"),
+        ("selection_locked_at", json!(102), "locked_first"),
+        ("first_test_access_at", json!(100), "locked_first"),
+        ("evaluator_accepted", json!(false), "evaluator_accepted"),
+        ("evaluation_policy", json!("any"), "policy_matches"),
+    ] {
+        let mut bad = data.clone();
+        bad["measurements"][0]["metric"][field] = val;
+        assert_eq!(audit(&bad, 1)["gates"][0]["metric"][reason], false);
+    }
+    let mut mismatch = data.clone();
+    mismatch["measurements"][0]["candidate_cohort"] = json!("other");
+    audit(&mismatch, 2);
+    for accepted in [true, false] {
+        let d = tempdir().unwrap();
+        let mut cmd = Command::new(BIN);
+        cmd.arg("review");
+        let mut packet = data.clone();
+        packet["measurements"][0]["metric"]["evaluator_accepted"] = json!(accepted);
+        evidence(&mut cmd, d.path(), &packet);
+        let req = json!({"schema":"keiko.review.v1","draft":"Epoch 9 passed all gates. Single-use holdout."});
+        let result = execute(cmd, &req.to_string(), 0);
+        assert_eq!(result["action"], if accepted { "allow" } else { "revise" });
+        assert_eq!(result["verified"], false);
+    }
+}
+
+#[test]
 fn a_new_denominator_or_a_different_cohort_blocks_comparison() {
     let mut data = sample();
     data["measurements"][1]["metric"]["candidate_bp"] = json!(450);

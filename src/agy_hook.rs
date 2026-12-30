@@ -46,7 +46,10 @@ fn transcript(event: &Value) -> Result<Vec<Value>> {
         if row["type"] == "USER_INPUT" {
             turn.clear();
         }
-        if row["type"] == "PLANNER_RESPONSE" || row["type"] == "SYSTEM_MESSAGE" {
+        if row["type"] == "PLANNER_RESPONSE"
+            || row["type"] == "SYSTEM_MESSAGE"
+            || row["type"] == "GENERIC"
+        {
             turn.push(row);
         }
     }
@@ -99,11 +102,26 @@ pub fn handle(event: Value) -> Result<Value> {
                 .find(|r| r["type"] == "PLANNER_RESPONSE")
         })
         .and_then(|r| r["content"].as_str());
-    let decision = review::decide(Request {
-        schema: "keiko.review.v1".into(),
-        draft: draft.into(),
-        previous: prior.map(str::to_owned),
-    })?;
+    let decision = review::decide(
+        Request {
+            schema: "keiko.review.v1".into(),
+            draft: draft.into(),
+            previous: prior.map(str::to_owned),
+            history: rows[..index]
+                .iter()
+                .filter(|r| {
+                    r["status"] == "DONE"
+                        && (r["type"] == "GENERIC"
+                            || (r["type"] == "PLANNER_RESPONSE"
+                                && r["source"] == "MODEL"
+                                && r["tool_calls"].as_array().is_none_or(Vec::is_empty)))
+                })
+                .filter_map(|r| r["content"].as_str().map(str::to_owned))
+                .collect(),
+        },
+        None,
+        false,
+    )?;
     let message = format!(
         "{MARK} {} {}",
         decision.guidance,

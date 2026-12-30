@@ -123,6 +123,7 @@ and keep a regression test that fails if the guard disappears.
 | Require revision for new report findings by default | `report::screen`, `review::decide` and `tests/hooks.rs` |
 | Keep correction bounded and learned gates restrictive | `correction::Repair`, `correction::assess` and `tests/report.rs` |
 | Surface training failures and block incomparable gates | `report::Evidence::evaluate`, `agent::run` and `tests/report.rs` |
+| Check promotion claims against earlier results and pinned evaluation criteria | `promotion::findings`, `report::Measurement::assess`, `tests/hooks.rs` and `tests/report.rs` |
 | Require fresh session verification and bounded turns | `agent::run` and `tests/agent.rs` |
 | Verify scratch disposal and replace binaries without backups | `cleanup::event`, `tests/hooks.rs` and `make install-checked` |
 | Recheck workspace rules before broad success claims | `automatic::notice`, `Rules::probe` and `tests/hooks.rs` |

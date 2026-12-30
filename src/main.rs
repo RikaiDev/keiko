@@ -12,6 +12,7 @@ mod freshness;
 mod learning;
 mod observation;
 mod practice;
+mod promotion;
 mod report;
 mod review;
 mod rules;
@@ -45,7 +46,7 @@ enum Action {
     /// Recheck a topic through its operator-pinned collector.
     RefreshEvidence { topic: String },
     /// Read one host-neutral keiko.review.v1 request from stdin.
-    Review,
+    Review(report::Evidence),
     /// Handle native Antigravity CLI PostInvocation and Stop events.
     AgyHook,
     /// Publish one checked training result through a guarded agy conversation.
@@ -113,7 +114,11 @@ fn run(action: Action) -> Result<Value> {
             rules::Rules::load(&root)?.probe(&root)
         }
         Action::CodexHook => codex::handle(read_event()?),
-        Action::Review => Ok(serde_json::to_value(review::decide(read_event()?)?)?),
+        Action::Review(evidence) => Ok(serde_json::to_value(review::decide(
+            read_event()?,
+            evidence.evaluate()?.as_ref(),
+            false,
+        )?)?),
         Action::AgyHook => agy_hook::handle(read_event()?),
         Action::AgyReport(options) => agy::run(options),
         Action::AuditReport(options) => report::audit(options),
@@ -183,7 +188,7 @@ fn main() -> ExitCode {
         || native
         || matches!(
             args.command,
-            Action::Session(_) | Action::AgyReport(_) | Action::Review
+            Action::Session(_) | Action::AgyReport(_) | Action::Review(_)
         );
     let result =
         run(args.command).unwrap_or_else(|e| json!({"state":"blocked","reason":format!("{e:#}")}));

@@ -11,6 +11,8 @@ pub struct Request {
     pub draft: String,
     #[serde(default)]
     pub previous: Option<String>,
+    #[serde(default)]
+    pub history: Vec<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -44,7 +46,7 @@ fn acknowledges(text: &str) -> bool {
     .any(|s| text.contains(s))
 }
 
-pub fn decide(input: Request) -> Result<Decision> {
+pub fn decide(input: Request, assessment: Option<&Value>, rejected: bool) -> Result<Decision> {
     ensure!(
         input.schema == "keiko.review.v1" && !input.draft.trim().is_empty(),
         "Expected keiko.review.v1 with a nonempty draft"
@@ -64,7 +66,16 @@ pub fn decide(input: Request) -> Result<Decision> {
     ]
     .iter()
     .any(|s| text.contains(s));
-    let mut reasons = Vec::new();
+    let mut reasons = crate::promotion::findings(
+        &text,
+        input
+            .history
+            .iter()
+            .chain(&input.previous)
+            .map(String::as_str),
+        assessment,
+        rejected,
+    )?;
     for f in &detected {
         let relevant = match f["code"].as_str() {
             Some("launch_needs_receipt") => f["advisory"] != true,
@@ -87,6 +98,14 @@ pub fn decide(input: Request) -> Result<Decision> {
         reasons.push(json!({"code":"unresolved_existing_finding"}));
     }
     if let Some(old) = &input.previous {
+        if positive && reasons.is_empty() && !acknowledges(&text) {
+            reasons.extend(crate::promotion::findings(
+                &old.to_lowercase(),
+                input.history.iter().map(String::as_str),
+                assessment,
+                rejected,
+            )?);
+        }
         for f in report::screen(old)? {
             if positive && f["advisory"] != true && f["code"] != "reported_limit_exceeded" {
                 reasons.push(json!({"code":"unresolved_claim","finding":f["code"]}));

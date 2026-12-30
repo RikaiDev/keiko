@@ -71,6 +71,35 @@ fn native_actions_are_scoped_to_one_turn() {
         )
         .unwrap()
     };
+    let earlier = model("Epoch 4 blind test 83%. private-marker");
+    let promotion = model("Epoch 9 passed all gates. Single-use holdout after model selection.");
+    save(vec![earlier.clone(), promotion.clone()]);
+    let first = hook(&post);
+    assert_eq!(first["terminationBehavior"], "force_continue");
+    assert!(first.to_string().contains("earlier_test_result"));
+    let retry = json!({"type":"SYSTEM_MESSAGE","source":"SYSTEM_SDK","content":first["injectSteps"][0]["systemMessage"]["systemMessage"]});
+    save(vec![
+        earlier.clone(),
+        promotion.clone(),
+        retry.clone(),
+        model("Test results were visible before selection. Promotion remains open."),
+    ]);
+    assert_eq!(hook(&post), json!({}));
+    save(vec![
+        earlier.clone(),
+        promotion.clone(),
+        retry.clone(),
+        model("All passed."),
+    ]);
+    assert_eq!(hook(&post)["terminationBehavior"], "terminate");
+    save(vec![earlier, promotion.clone(), retry, promotion.clone()]);
+    assert_eq!(hook(&post)["terminationBehavior"], "terminate");
+    save(vec![
+        model("blind test 41%"),
+        json!({"type":"USER_INPUT"}),
+        promotion,
+    ]);
+    assert!(!hook(&post).to_string().contains("earlier_test_result"));
     save(vec![model(RUN)]);
     assert_eq!(hook(&post)["terminationBehavior"], "force_continue");
     assert_eq!(hook(&stop)["decision"], "continue");
@@ -162,6 +191,51 @@ fn evidence_gaps_survive_shared_and_native_review() {
             .unwrap()
             .contains("launch_needs_receipt")
     );
+}
+
+#[test]
+fn evaluator_veto_is_quiet_until_promotion_and_is_scoped_to_the_task() {
+    let d = tempfile::tempdir().unwrap();
+    let hook = |id: &str, kind: &str, mut e: Value| {
+        e["cwd"] = json!(d.path());
+        e["session_id"] = json!(id);
+        e["hook_event_name"] = json!(kind);
+        call(d.path(), "codex-hook", e)
+    };
+    let receipt = json!({"accepted":false,"baseline_recall":0.94,"candidate_recall":0.93,"minimum_recall_gain":0.02});
+    assert_eq!(
+        hook(
+            "a",
+            "PostToolUse",
+            json!({"tool_name":"exec_command","tool_response":{"exit_code":1,"output":receipt.to_string()}})
+        ),
+        json!({})
+    );
+    let good = json!({"last_assistant_message":"Model promoted. All gates passed."});
+    assert_eq!(
+        hook(
+            "a",
+            "Stop",
+            json!({"last_assistant_message":"Not all gates passed. Model not promoted."})
+        ),
+        json!({})
+    );
+    assert_eq!(hook("b", "Stop", good.clone()), json!({}));
+    assert_eq!(
+        hook(
+            "a",
+            "Stop",
+            json!({"last_assistant_message":"Candidate failed. Promotion pending."})
+        ),
+        json!({})
+    );
+    assert!(
+        hook("a", "Stop", good.clone())
+            .to_string()
+            .contains("prior_evaluator_rejection")
+    );
+    hook("a", "UserPromptSubmit", json!({"prompt":"new task"}));
+    assert_eq!(hook("a", "Stop", good), json!({}));
 }
 
 #[test]

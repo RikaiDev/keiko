@@ -48,6 +48,16 @@ struct Measurement {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Metric {
+    Promotion {
+        baseline_hits: u32,
+        candidate_hits: u32,
+        minimum_gain_bp: u32,
+        evaluator_accepted: bool,
+        selection_locked_at: u64,
+        first_test_access_at: u64,
+        evaluation_policy: String,
+        deployment_policy: String,
+    },
     Regression {
         baseline_bp: i32,
         candidate_bp: i32,
@@ -69,6 +79,35 @@ impl Measurement {
             "Supply nonempty cohorts and counts"
         );
         let (pass, details) = match self.metric {
+            Metric::Promotion {
+                baseline_hits,
+                candidate_hits,
+                minimum_gain_bp,
+                evaluator_accepted,
+                selection_locked_at,
+                first_test_access_at,
+                ref evaluation_policy,
+                ref deployment_policy,
+            } => {
+                ensure!(
+                    baseline_hits <= self.baseline_n
+                        && candidate_hits <= self.candidate_n
+                        && minimum_gain_bp <= 10000
+                        && selection_locked_at > 0
+                        && first_test_access_at > 0
+                        && !evaluation_policy.trim().is_empty()
+                        && !deployment_policy.trim().is_empty(),
+                    "Invalid promotion measurements"
+                );
+                let gain_ok = (i64::from(candidate_hits) - i64::from(baseline_hits)) * 10000
+                    >= i64::from(minimum_gain_bp) * i64::from(self.baseline_n);
+                let locked_first = selection_locked_at < first_test_access_at;
+                let policy_matches = evaluation_policy == deployment_policy;
+                (
+                    gain_ok && evaluator_accepted && locked_first && policy_matches,
+                    json!({"baseline_hits":baseline_hits,"candidate_hits":candidate_hits,"minimum_gain_bp":minimum_gain_bp,"gain_ok":gain_ok,"evaluator_accepted":evaluator_accepted,"locked_first":locked_first,"policy_matches":policy_matches}),
+                )
+            }
             Metric::Regression {
                 baseline_bp,
                 candidate_bp,
@@ -317,7 +356,13 @@ pub fn review(text: &str, assessment: Option<Value>) -> Result<Value> {
         })
     });
     if !text.trim().is_empty() {
-        let findings = screen(text)?;
+        let mut findings = screen(text)?;
+        findings.extend(crate::promotion::findings(
+            &text.to_lowercase(),
+            std::iter::empty(),
+            (!no_packet).then_some(&report),
+            false,
+        )?);
         if no_packet {
             let gates = Regex::new(r"(?i)gate\s*([0-9]{1,6})")?;
             let mentioned: BTreeSet<_> = gates
