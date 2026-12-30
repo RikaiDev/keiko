@@ -4,9 +4,12 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path, time::UNIX_EPOCH};
+mod signals;
 
 #[derive(Serialize, Deserialize)]
 struct Task {
+    #[serde(default)]
+    terms: signals::Terms,
     key: String,
     since: u64,
     urgent: bool,
@@ -16,6 +19,8 @@ struct Task {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Queue {
+    #[serde(default)]
+    signals: signals::Signals,
     active: Option<Task>,
     waiting: Vec<Task>,
     interruptions: u64,
@@ -31,7 +36,8 @@ enum Event<'a> {
     Start(&'a str, bool, bool),
     Return,
     Finish(Option<&'a str>),
-    Question,
+    Question(&'a str),
+    Write(signals::Write),
     Recall,
 }
 
@@ -54,7 +60,7 @@ fn prompt(text: &str) -> Option<Event<'_>> {
             .iter()
             .any(|s| text.contains(s))
     {
-        return Some(Event::Question);
+        return Some(Event::Question(text));
     }
     for (prefix, urgent) in [
         ("請緊急處理", true),
@@ -83,6 +89,7 @@ fn key(name: &str) -> String {
 impl Queue {
     fn change(&mut self, event: Event<'_>, now: u64) -> Option<String> {
         match event {
+            Event::Write(w) => self.observe(w, now),
             Event::Start(name, urgent, from_plan) => {
                 let id = key(name);
                 if let Some(active) = &mut self.active {
@@ -106,6 +113,7 @@ impl Queue {
                         return None;
                     }
                     let mut task = queued.map(|i| self.waiting.remove(i)).unwrap_or(Task {
+                        terms: signals::subject(name),
                         key: id,
                         since: now,
                         urgent,
@@ -113,6 +121,7 @@ impl Queue {
                         query_seen: false,
                     });
                     if urgent && !active.urgent {
+                        self.signals.reset();
                         task.urgent = true;
                         self.waiting.insert(0, std::mem::replace(active, task));
                         self.interruptions += 1;
@@ -136,6 +145,7 @@ impl Queue {
                     return Some("An earlier task is still active. Keep this item queued unless the user explicitly changes priority.".into());
                 }
                 self.active = Some(Task {
+                    terms: signals::subject(name),
                     key: id,
                     since: now,
                     urgent,
@@ -160,6 +170,7 @@ impl Queue {
                     }
                 }
                 self.active = None;
+                self.signals.reset();
                 self.resume_due = None;
                 if self.waiting.is_empty() {
                     return None;
@@ -170,8 +181,9 @@ impl Queue {
                 self.active = Some(next);
                 self.reminder(now)
             }
-            Event::Question => {
+            Event::Question(text) => {
                 let active = self.active.as_mut()?;
+                self.signals.question = signals::subject(text);
                 self.status_queries += 1;
                 if active.query_seen {
                     return None;
@@ -193,7 +205,10 @@ impl Queue {
         ))
     }
     fn report(&self, now: u64) -> Value {
-        json!({"schema":"keiko.focus.v1","state":"completed","queue":self,
+        let mut queue = serde_json::to_value(self).expect("serializable focus queue");
+        queue.as_object_mut().unwrap().remove("signals");
+        json!({"schema":"keiko.focus.v1","state":"completed","queue":queue,
+            "writes":self.signals.metrics(),
             "elapsed_ms":self.active.as_ref().map(|t|now.saturating_sub(t.since)),
             "mean_confirmed_resume_ms":self.resume_delay_ms.checked_div(self.confirmed_resumes),
             "extra_tokens":null,"observed":true})
@@ -219,6 +234,9 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
     let mut events = Vec::new();
     match kind {
         "UserPromptSubmit" => events.extend(e["prompt"].as_str().and_then(prompt)),
+        "PostToolUse" if e["tool_name"] != "update_plan" => {
+            events.extend(signals::write(e).map(Event::Write))
+        }
         "PostCompact" => events.push(Event::Recall),
         "PostToolUse" if e["tool_name"] == "update_plan" => {
             let r = &e["tool_response"];
@@ -245,7 +263,7 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         }
         _ => return Ok(None),
     }
-    if events.is_empty() {
+    if events.is_empty() && kind != "UserPromptSubmit" {
         return Ok(None);
     }
     let Some((cwd, id)) = e["cwd"].as_str().zip(e["session_id"].as_str()) else {
@@ -265,6 +283,9 @@ pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
         Queue::default()
     };
     let before = serde_json::to_vec(&queue)?;
+    if kind == "UserPromptSubmit" && !matches!(events.first(), Some(Event::Question(_))) {
+        queue.signals.question.clear();
+    }
     let time = now()?;
     let mut notice = None;
     events.sort_by_key(|e| !matches!(e, Event::Finish(_)));

@@ -1,4 +1,165 @@
 use serde_json::{Value, json};
+
+#[test]
+fn unlinked_runs_are_reviewable_but_never_force_a_detour() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    run(
+        root,
+        "codex-hook",
+        json!({"hook_event_name":"UserPromptSubmit","prompt":"start task: release"}),
+    );
+    for (id, paths) in [
+        "release.rs\n*** Update File: /Users/gloomcheng/Workspace/RikaiDev/keiko/settings.rs",
+        "settings.rs",
+        "policy.rs",
+        "policy.rs",
+        "policy.rs",
+        "release.rs",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let reply = run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_use_id":id.to_string(),"tool_input":{"patch":format!("*** Update File: /Users/gloomcheng/Workspace/RikaiDev/keiko/{paths}")},"tool_response":{"success":true}}),
+        );
+        assert!(!reply.to_string().contains("Two edits"));
+    }
+    let data = run(root, "focus", json!({}));
+    let writes = &data["writes"];
+    assert_eq!(writes["unknown"], 5);
+    assert_eq!(writes["primary"], 1);
+    assert_eq!(writes["unknown_breakdown"]["partial_primary"], 1);
+    assert_eq!(writes["unknown_breakdown"]["prior_coedit_only"], 1);
+    assert_eq!(writes["recurrent_unknown_runs"], 1);
+    assert_eq!(writes["notices"], 0);
+}
+
+#[test]
+fn local_aliases_link_topics_to_file_names_without_storing_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let dir = root.join(".local/state/keiko");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("focus-terms.json"),
+        r#"{"部署":["release","deploy"],"統計":["statistics"]}"#,
+    )
+    .unwrap();
+    for prompt in ["請開始部署", "這版有將統計功能上線了嗎？"] {
+        run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"UserPromptSubmit","prompt":prompt}),
+        );
+    }
+    for name in [
+        "ops_release.go",
+        "statistics/view.ts",
+        "statistics/state.ts",
+    ] {
+        run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"path":name},"tool_response":{"success":true}}),
+        );
+    }
+    let report = run(root, "focus", json!({}));
+    assert_eq!(report["writes"]["primary"], 1);
+    assert_eq!(report["writes"]["secondary"], 2);
+    assert_eq!(report["writes"]["notices"], 1);
+    assert!(!report.to_string().contains("statistics"));
+}
+
+#[test]
+fn separate_confirmed_secondary_writes_from_reads_failures_and_ambiguous_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let status = || run(root, "focus", json!({}));
+    let ask = |s: &str| {
+        run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"UserPromptSubmit","prompt":s}),
+        )
+    };
+    let edit = |id: &str, path: &str, ok: bool| {
+        run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"PostToolUse","tool_name":"Edit","tool_use_id":id,"tool_input":{"file_path":path},"tool_response":{"success":ok}}),
+        )
+    };
+    ask("start task: release");
+    ask("dashboard status?");
+    edit("a", "dashboard.rs", false);
+    run(
+        root,
+        "codex-hook",
+        json!({"hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"dashboard.rs"},"tool_response":{"success":true}}),
+    );
+    assert!(status()["writes"]["coverage"].is_null());
+    edit("b", "release/dashboard.rs", true);
+    edit("c", "helpers.rs", true);
+    assert_eq!(edit("d", "dashboard.rs", true), json!({}));
+    assert_eq!(edit("d", "dashboard.rs", true), json!({}));
+    assert!(
+        edit("e", "dashboard.rs", true)
+            .to_string()
+            .contains("Two edits")
+    );
+    assert_eq!(edit("f", "dashboard.rs", true), json!({}));
+    edit("g", "release.rs", true);
+    let data = status();
+    let v = &data["writes"];
+    assert_eq!(v["unknown"], 2);
+    assert_eq!(v["secondary"], 3);
+    assert_eq!(v["primary"], 1);
+    assert_eq!(v["secondary_share"], 0.75);
+    assert_eq!(v["notices"], 1);
+    assert_eq!(v["returns_after_notice"], 1);
+    assert!(!data.to_string().contains("dashboard"));
+    ask("Please implement the dashboard.");
+    edit("h", "dashboard.rs", true);
+    edit("i", "dashboard.rs", true);
+    assert_eq!(status()["writes"]["secondary"], 3);
+}
+
+#[test]
+fn patch_bodies_are_data_and_interruptions_change_the_active_subject() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let ask = |s: &str| {
+        run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"UserPromptSubmit","prompt":s}),
+        )
+    };
+    let patch = |path: &str| {
+        run(
+            root,
+            "codex-hook",
+            json!({"hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_input":{"patch":format!("*** Begin Patch\n*** Add File: {path}\n+release\n*** End Patch")},"tool_response":"Success. Updated the following files:\nA example"}),
+        )
+    };
+    ask("start task: release");
+    ask("start task: dashboard");
+    patch("dashboard/view.ts");
+    assert!(
+        patch("dashboard/graph.ts")
+            .to_string()
+            .contains("Two edits")
+    );
+    ask("urgent: dashboard");
+    patch("dashboard/urgent.ts");
+    let data = run(root, "focus", json!({}));
+    assert_eq!(data["writes"]["primary"], 1);
+    assert_eq!(data["writes"]["secondary"], 2);
+    assert_eq!(data["queue"]["interruptions"], 1);
+}
 use std::{
     io::Write,
     path::Path,
