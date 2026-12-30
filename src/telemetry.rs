@@ -15,6 +15,7 @@ pub fn handle(agy: bool) -> Result<Value> {
         crate::native_event::read(std::io::stdin().lock())
     };
     let mut session = None;
+    let mut recovery = Value::Null;
     let mut kind = "unknown".to_owned();
     let result = event.and_then(|v: Value| {
         session = v[if agy { "conversationId" } else { "session_id" }]
@@ -31,6 +32,10 @@ pub fn handle(agy: bool) -> Result<Value> {
         .as_str()
         {
             kind = name.into();
+        }
+        if !agy && matches!(kind.as_str(), "PostCompact" | "SessionStart") {
+            recovery = json!({"root":v["agent_id"].as_str().is_none(),
+                "source":v["source"].as_str().filter(|s|matches!(*s,"compact"|"resume"))});
         }
         if agy {
             crate::agy_hook::handle(v)
@@ -57,9 +62,16 @@ pub fn handle(agy: bool) -> Result<Value> {
             (action, v.to_string().len())
         }
     };
-    let _ = append(
-        json!({"host":if agy {"agy"} else {"codex"},"session":session,"event":kind,"action":action,"elapsed_us":start.elapsed().as_micros(),"reply_bytes":bytes}),
-    );
+    let mut row = json!({"host":if agy {"agy"} else {"codex"},"session":session,"event":kind,"action":action,"elapsed_us":start.elapsed().as_micros(),"reply_bytes":bytes});
+    if !recovery.is_null() {
+        if let Ok(reply) = &result
+            && let Some(text) = reply["hookSpecificOutput"]["additionalContext"].as_str()
+        {
+            recovery["cue"] = crate::recovery_audit::cue(text);
+        }
+        row["recovery"] = recovery;
+    }
+    let _ = append(row);
     result
 }
 

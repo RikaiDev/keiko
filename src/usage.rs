@@ -63,6 +63,7 @@ impl Counts {
 
 #[derive(Default)]
 struct Report {
+    recovery: crate::recovery_audit::Audit,
     by_session: BTreeMap<(String, String, String, String), Counts>,
     totals: BTreeMap<String, Counts>,
     weekly: BTreeMap<i64, (i64, f64)>,
@@ -237,6 +238,7 @@ impl Report {
                 "turn_context",
                 "token_count",
                 "compacted",
+                "\"message\"",
                 "CommandExecution",
                 "custom_tool_call",
                 "function_call",
@@ -279,58 +281,71 @@ impl Report {
             if !(start..=now).contains(&t) {
                 continue;
             }
-            let session = crate::trace::digest(id.as_bytes())[..12].to_owned();
+            let full = crate::trace::digest(id.as_bytes());
+            let session = full[..12].to_owned();
+            if !agy {
+                self.recovery.observe(&full, t, kind, p);
+            }
             if kind == "response_item" {
+                if matches!(
+                    p["type"].as_str(),
+                    Some("custom_tool_call" | "function_call")
+                ) {
+                    let fingerprint =
+                        p["input"]
+                            .as_str()
+                            .or_else(|| p["arguments"].as_str())
+                            .map(|input| {
+                                let mut hash = Sha256::new();
+                                hash.update(p["name"].as_str().unwrap_or_default());
+                                hash.update([0]);
+                                hash.update(input);
+                                hash.finalize().into()
+                            });
+                    self.recovery.tool(&full, t, p, fingerprint);
+                    if let (Some(call), Some(key)) = (p["call_id"].as_str(), fingerprint) {
+                        calls.insert(call.into(), key);
+                    }
+                    continue;
+                }
                 let Some(call) = p["call_id"].as_str() else {
                     continue;
                 };
-                match p["type"].as_str() {
-                    Some("custom_tool_call" | "function_call") => {
-                        if let Some(input) = p["input"].as_str().or_else(|| p["arguments"].as_str())
-                        {
-                            let mut hash = Sha256::new();
-                            hash.update(p["name"].as_str().unwrap_or_default());
-                            hash.update([0]);
-                            hash.update(input);
-                            calls.insert(call.into(), hash.finalize().into());
-                        }
-                    }
-                    Some("custom_tool_call_output" | "function_call_output") => {
-                        let input = calls.remove(call);
-                        let output = &p["output"];
-                        let texts = output
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|v| v["text"].as_str());
-                        let reason = output.as_str().into_iter().chain(texts).find_map(|s| {
-                            s.trim_start()
-                                .strip_prefix("Script error:\n")
-                                .unwrap_or(s)
-                                .trim_start()
-                                .strip_prefix("Command blocked by PreToolUse hook: ")
-                        });
-                        if let Some(reason) = reason {
-                            let signature = reason
-                                .split(". Protected path(s):")
-                                .next()
-                                .unwrap_or(reason)
-                                .trim();
-                            let key = crate::trace::digest(signature.as_bytes())[..12].to_owned();
-                            let group = self
-                                .blocks
-                                .entry((project.clone(), session, key))
-                                .or_default();
-                            if group.calls.insert(call.into()) {
-                                group.times.push(t);
-                                if let Some(digest) = input {
-                                    group.matched += 1;
-                                    group.inputs.insert(digest);
-                                }
+                if let Some("custom_tool_call_output" | "function_call_output") = p["type"].as_str()
+                {
+                    let input = calls.remove(call);
+                    let output = &p["output"];
+                    let texts = output
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v["text"].as_str());
+                    let reason = output.as_str().into_iter().chain(texts).find_map(|s| {
+                        s.trim_start()
+                            .strip_prefix("Script error:\n")
+                            .unwrap_or(s)
+                            .trim_start()
+                            .strip_prefix("Command blocked by PreToolUse hook: ")
+                    });
+                    if let Some(reason) = reason {
+                        let signature = reason
+                            .split(". Protected path(s):")
+                            .next()
+                            .unwrap_or(reason)
+                            .trim();
+                        let key = crate::trace::digest(signature.as_bytes())[..12].to_owned();
+                        let group = self
+                            .blocks
+                            .entry((project.clone(), session, key))
+                            .or_default();
+                        if group.calls.insert(call.into()) {
+                            group.times.push(t);
+                            if let Some(digest) = input {
+                                group.matched += 1;
+                                group.inputs.insert(digest);
                             }
                         }
                     }
-                    _ => {}
                 }
                 continue;
             }
@@ -412,6 +427,9 @@ impl Report {
                 continue;
             }
             total.add(fresh, cached, output);
+            if !agy {
+                self.recovery.tokens(&full, t, [fresh, cached, output]);
+            }
             self.by_session
                 .entry(key)
                 .or_default()
@@ -437,14 +455,17 @@ impl Report {
         let totals: BTreeMap<_, _> = self.totals.iter().map(|(k, v)| (k, v.value())).collect();
         json!({"schema":"keiko.usage.v1","state":"completed","hours":hours,"weekly":weekly,"hosts":totals,"sessions":sessions,
         "codex_pretool_blocks":self.blocks.into_iter().map(|(k,g)|g.summary(k)).collect::<Vec<_>>(),
-        "skipped":self.invalid,"attributable_to_hooks":null})
+        "recovery":self.recovery.output(),"skipped":self.invalid,"attributable_to_hooks":null})
     }
 }
 
 pub fn analyze(home: &Path, hours: u32) -> Value {
     let now = DateTime::<Utc>::from(std::time::SystemTime::now()).timestamp_millis();
     let start = now - i64::from(hours) * 3600000;
-    let mut report = Report::default();
+    let mut report = Report {
+        recovery: crate::recovery_audit::Audit::load(home, start, now),
+        ..Default::default()
+    };
     for (base, agy) in [
         (
             std::env::var_os("CODEX_HOME")

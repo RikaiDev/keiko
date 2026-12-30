@@ -16,6 +16,7 @@ mod native_event;
 mod observation;
 mod practice;
 mod promotion;
+mod recovery_audit;
 mod report;
 mod review;
 mod rules;
