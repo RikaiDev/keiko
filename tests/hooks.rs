@@ -229,12 +229,18 @@ fn evidence_gaps_survive_shared_and_native_review() {
         "Launch status unknown. Latency measurements pending.",
         "Training log at 12:30 showed epoch 8/20. Validation pending.",
         "尚未啟動訓練。無法保證零額外延遲。",
+        "初版回報寫「瀏覽器零額外延遲」，當時無任何實測數據。",
+        "The earlier draft claimed \"zero latency\", which was not measured.",
         "已啟動編輯器。",
         "已啟動編輯器。訓練結果待確認。",
         "The validation set was used for model selection. Blind testing is pending.",
     ] {
         assert_eq!(review(fixed, Some(RUN))["action"], "allow", "{fixed}");
     }
+    assert_eq!(
+        review("初版回報寫「瀏覽器零額外延遲」，已通過。", None)["action"],
+        "revise"
+    );
     let stop = call(
         d.path(),
         "codex-hook",
@@ -1516,5 +1522,32 @@ fn delivery_tracks_direct_shell_readback_and_rejects_failed_gets() {
     send("PostToolUse", get, 22);
     assert_eq!(send("Stop", "", 0)["decision"], "block");
     send("PostToolUse", get, 0);
+    assert_eq!(send("Stop", "", 0), json!({}));
+}
+
+#[test]
+fn delivery_tracks_agy_run_command_readback() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let send = |kind: &str, cmd: &str, code: i32| {
+        call(
+            &root,
+            "codex-hook",
+            json!({"cwd":root,"session_id":ID,"hook_event_name":kind,
+        "tool_name":"run_command","tool_input":{"CommandLine":cmd},
+        "tool_response":{"exit_code":code,"output":r#"{"item":9}"#},"last_assistant_message":"All checks passed."}),
+        )
+    };
+    send(
+        "PostToolUse",
+        r#"curl -fsS -X PATCH --json '{"item":9}' https://example.invalid/settings"#,
+        0,
+    );
+    assert_eq!(send("Stop", "", 0)["decision"], "block");
+    send(
+        "PostToolUse",
+        "curl -fsS https://example.invalid/settings",
+        0,
+    );
     assert_eq!(send("Stop", "", 0), json!({}));
 }

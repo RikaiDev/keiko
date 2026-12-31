@@ -324,14 +324,32 @@ fn screen_claims(text: &str, findings: &mut Vec<Value>) -> Result<()> {
         ),
     ];
     let uncertain = Regex::new(
-        r"無法保證|不能保證|尚未證實|不代表|未驗證|不等於|不能證明|cannot guarantee|does not imply|unverified|not guaranteed",
+        r"無法保證|不能保證|尚未證實|不代表|未驗證|不等於|不能證明|未量測|尚未量測|待量測|未實測|無(?:任何)?實測(?:數據|資料)?|cannot guarantee|does not imply|unverified|not guaranteed|not measured|unmeasured|no measurement|without measurement|(?:latency|measurements?) pending",
     )?;
+    let attribution =
+        Regex::new(r"回報寫|宣稱|誤報|錯寫|先前寫|原稱|引述|quoted|claimed|reported|wrote")?;
+    let quoted = Regex::new(r#"「[^」]*」|『[^』]*』|"[^"]*""#)?;
     for (code, pattern, action) in claims {
         let pattern = Regex::new(pattern)?;
-        if text
-            .split(['。', '.', '！', '!', ';', '；', '，', ','])
-            .any(|part| pattern.is_match(part) && !uncertain.is_match(part))
-        {
+        let triggered = text
+            .split(['。', '.', '！', '!', ';', '；', '\n'])
+            .any(|sentence| {
+                let attributed_refutation =
+                    attribution.is_match(sentence) && uncertain.is_match(sentence);
+                sentence.split(['，', ',']).any(|part| {
+                    if !pattern.is_match(part) || uncertain.is_match(part) {
+                        return false;
+                    }
+                    if attributed_refutation {
+                        let unquoted = quoted.replace_all(part, "");
+                        if !pattern.is_match(&unquoted) {
+                            return false;
+                        }
+                    }
+                    true
+                })
+            });
+        if triggered {
             findings.push(json!({"code":code,"action":action}));
         }
     }

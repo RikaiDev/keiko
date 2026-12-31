@@ -29,7 +29,10 @@ impl<'a> Observation<'a> {
 
     pub fn signature(tool: &str, cmd: &str, code: i64) -> Option<String> {
         if !(1..=255).contains(&code)
-            || !matches!(tool, "Bash" | "exec_command" | "shell_command")
+            || !matches!(
+                tool,
+                "Bash" | "exec_command" | "shell_command" | "run_command"
+            )
             || cmd.contains([';', '|', '&', '\n', '$', '\u{60}', '(', ')', '<', '>'])
         {
             return None;
@@ -53,7 +56,8 @@ impl<'a> Observation<'a> {
         }
         let cmd = self.request["cmd"]
             .as_str()
-            .or_else(|| self.request["command"].as_str())?;
+            .or_else(|| self.request["command"].as_str())
+            .or_else(|| self.request["CommandLine"].as_str())?;
         if !commands.is_match(cmd) {
             return None;
         }
@@ -63,12 +67,13 @@ impl<'a> Observation<'a> {
     fn inspection(&self) -> bool {
         match self.tool {
             "Read" | "Grep" | "read_file" | "search_files" | "file_search" => return true,
-            "" | "Bash" | "shell" | "shell_command" | "exec_command" => {}
+            "" | "Bash" | "shell" | "shell_command" | "exec_command" | "run_command" => {}
             _ => return false,
         }
         let Some(cmd) = self.request["cmd"]
             .as_str()
             .or_else(|| self.request["command"].as_str())
+            .or_else(|| self.request["CommandLine"].as_str())
         else {
             return false;
         };

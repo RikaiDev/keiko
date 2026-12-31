@@ -10,13 +10,14 @@ fn allocation(event: &Value) -> Option<PathBuf> {
     let input = &event["tool_input"];
     let cmd = input["command"]
         .as_str()
-        .or_else(|| input["cmd"].as_str())?;
+        .or_else(|| input["cmd"].as_str())
+        .or_else(|| input["CommandLine"].as_str())?;
     if !matches!(
         cmd.trim(),
         "mktemp -d" | "/usr/bin/mktemp -d" | "mktemp" | "/usr/bin/mktemp"
     ) || !matches!(
         event["tool_name"].as_str()?,
-        "Bash" | "exec_command" | "shell_command"
+        "Bash" | "exec_command" | "shell_command" | "run_command"
     ) {
         return None;
     }

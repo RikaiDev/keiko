@@ -93,7 +93,7 @@ fn observe(e: &Value, pending: &mut Pending, retired: impl Fn(&str) -> bool) -> 
 pub fn event(e: &Value, kind: &str) -> Result<Option<String>> {
     let projected;
     let observation = match (kind, e["tool_name"].as_str()) {
-        ("PostToolUse", Some("exec_command" | "Bash" | "shell_command")) => {
+        ("PostToolUse", Some("exec_command" | "Bash" | "shell_command" | "run_command")) => {
             let Some(value) = curl_observation(e) else {
                 return Ok(None);
             };
@@ -161,7 +161,11 @@ fn curl_observation(e: &Value) -> Option<Value> {
     if res["exit_code"] != 0 || res["success"] == false || res["isError"] == true {
         return None;
     }
-    let cmd = req["cmd"].as_str().or(req["command"].as_str())?.trim();
+    let cmd = req["cmd"]
+        .as_str()
+        .or(req["command"].as_str())
+        .or(req["CommandLine"].as_str())?
+        .trim();
     if !cmd.starts_with("curl ")
         || cmd.len() > 16384
         || cmd.contains(['\n', '`', '$', ';', '|', '&', '<', '>'])
